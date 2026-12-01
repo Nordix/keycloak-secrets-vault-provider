@@ -159,6 +159,9 @@ data:
     # Enable kv1 secrets engine.
     bao secrets enable --path=secret/ kv
 
+    # Enable Transit secrets engine (realm key and OTP secret encryption).
+    bao secrets enable transit
+
     # Configure policies.
     bao policy write keycloak/reader - <<EOF
     path "secret/keycloak/*" {
@@ -170,10 +173,32 @@ data:
       capabilities = ["create", "read", "update", "delete", "list"]
     }
     EOF
+    # Realm keys jar: encrypt and decrypt private keys and secrets with Transit keys "realm-keys-<realm id>"
+    # (transit-key template realm-keys-%realm-id%). "create" is needed because encrypt creates a missing key.
+    bao policy write keycloak/realm-keys - <<EOF
+    path "transit/encrypt/realm-keys-*" {
+      capabilities = ["create", "update"]
+    }
+    path "transit/decrypt/realm-keys-*" {
+      capabilities = ["update"]
+    }
+    EOF
+    # OTP jar: wrap and unwrap seeds with Transit keys "otp-<realm id>" (transit-key template otp-%realm-id%).
+    # "create" is needed because encrypt creates a missing key.
+    bao policy write keycloak/otp - <<EOF
+    path "transit/encrypt/otp-*" {
+      capabilities = ["create", "update"]
+    }
+    path "transit/decrypt/otp-*" {
+      capabilities = ["update"]
+    }
+    EOF
 
     # Create roles.
     bao write auth/kubernetes/role/keycloak-reader bound_service_account_names="keycloak" bound_service_account_namespaces="default" policies=keycloak/reader
     bao write auth/kubernetes/role/keycloak-admin bound_service_account_names="keycloak" bound_service_account_namespaces="default" policies=keycloak/admin
+    bao write auth/kubernetes/role/keycloak-realm-keys bound_service_account_names="keycloak" bound_service_account_namespaces="default" policies=keycloak/realm-keys
+    bao write auth/kubernetes/role/keycloak-otp bound_service_account_names="keycloak" bound_service_account_namespaces="default" policies=keycloak/otp
 
     # Sleep forever.
     while true; do

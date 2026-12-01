@@ -66,7 +66,11 @@ spec:
             - "/bin/bash"
             - "-c"
             - |
-              cp /host/target/secrets-provider-*jar /opt/keycloak/providers/secrets-provider.jar
+              # Copy every built provider jar (presence of the jar = opt-in). common is shaded into each provider jar.
+              shopt -s nullglob
+              for jar in /host/*/target/keycloak-secrets-provider-*.jar; do
+                [[ $jar == /host/common/* ]] || cp -v "$jar" /opt/keycloak/providers/
+              done
               cp /host/testing/configs/custom-cache-ispn.xml /opt/keycloak/conf/custom-cache-ispn.xml
               # For capturing traffic with Wireshark, TLS to OpenBao can be disabled by
               # changing all "nnn--address" parameters from https://openbao:18200 to http://openbao:8200
@@ -86,6 +90,14 @@ spec:
                 --spi-admin-realm-restapi-extension--secrets-manager--kv-version=1 \
                 --spi-admin-realm-restapi-extension--secrets-manager--role=keycloak-admin \
                 --spi-admin-realm-restapi-extension--secrets-manager--cache-name=vaultExtensionSecrets \
+                --spi-keys--secrets-provider--address=https://openbao:18200 \
+                --spi-keys--secrets-provider--ca-certificate-file=/host/testing/certs/ca.pem \
+                --spi-keys--secrets-provider--role=keycloak-realm-keys \
+                --spi-keys--secrets-provider--transit-key="realm-keys-%realm-id%" \
+                --spi-credential--secrets-provider--address=https://openbao:18200 \
+                --spi-credential--secrets-provider--ca-certificate-file=/host/testing/certs/ca.pem \
+                --spi-credential--secrets-provider--role=keycloak-otp \
+                --spi-credential--secrets-provider--transit-key="otp-%realm-id%" \
                 --cache-config-file=custom-cache-ispn.xml \
                 --log-level=INFO,io.github.nordix:debug
           env:
@@ -96,6 +108,10 @@ spec:
             - name: KC_HTTP_ENABLED
               value: "true"
             - name: KC_HEALTH_ENABLED
+              value: "true"
+            # Java debugger (JDWP) on port 8787, suspend=n. Attach with
+            #   kubectl port-forward pod/keycloak-0 5005:8787 && jdb -attach localhost:5005
+            - name: KC_DEBUG
               value: "true"
             - name: KC_HOSTNAME_STRICT
               value: "false"
