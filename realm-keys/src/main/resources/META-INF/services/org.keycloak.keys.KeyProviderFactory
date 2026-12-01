@@ -1,0 +1,7 @@
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedRsaKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedRsaEncKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedHmacKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedAesKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedEcdsaKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedEddsaKeyProviderFactory
+io.github.nordix.keycloak.services.keys.ProtectedGeneratedEcdhKeyProviderFactory
