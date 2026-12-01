@@ -15,7 +15,7 @@ To deploy the Vault SPI Secrets Provider and Secrets Manager REST API extension,
    ./mvnw clean package -Dmaven.test.skip
    ```
 
-   This will produce a JAR file in the `target/` directory.
+   This will produce the JAR file `vault/target/keycloak-secrets-provider-vault-<version>.jar`.
 
    ⚠️ See the section [Keycloak Version Compatibility Profiles](#keycloak-version-compatibility-profiles) below.
 
@@ -33,8 +33,8 @@ Select the profile that matches your target Keycloak version when building.
 
 | Profile ID         | Keycloak Version  | Source Directory     | Activation                |
 |--------------------|-------------------|----------------------|---------------------------|
-| keycloak-current   | Latest            | `src/compat/current` | Active by default         |
-| keycloak-26.2      | 26.2.x            | `src/compat/26.2`    | `-Pkeycloak-26.2`         |
+| keycloak-current   | Latest            | `vault/src/compat/current` | Active by default   |
+| keycloak-26.2      | 26.2.x            | `vault/src/compat/26.2`    | `-Pkeycloak-26.2`   |
 
 By default, the project builds against Keycloak 26.3.x and newer by using `keycloak-current` profile.
 The default profile is kept up to date with new Keycloak releases using Dependabot and automated tests in GitHub Actions.

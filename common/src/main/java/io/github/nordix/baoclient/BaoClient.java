@@ -13,6 +13,7 @@ import java.net.URI;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,8 @@ public class BaoClient {
     private static final String AUTH_URL_KUBERNETES = "/v1/auth/kubernetes/login";
 
     private RestClient httpClient;
+
+    private long tokenLeaseSeconds = -1;
 
     public BaoClient(URI url) {
         this.httpClient = new RestClient(url);
@@ -100,14 +103,14 @@ public class BaoClient {
 
         logger.debug("Service account token successfully read.");
 
-        Map<String, String> payload = new HashMap<>();
+        Map<String, Object> payload = new HashMap<>();
         payload.put("role", role);
         payload.put("jwt", kubernetesSaToken);
 
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 AUTH_URL_KUBERNETES,
                 "POST",
-                toJsonString(payload));
+                payload);
 
         if (!RestClient.isSuccessfulResponse(response)) {
             logger.errorv(
@@ -122,7 +125,17 @@ public class BaoClient {
 
         logger.debug("Login successful. Token obtained.");
         httpClient.withHeader("X-Vault-Token", response.body().path("auth").path("client_token").asText());
+        tokenLeaseSeconds = response.body().path("auth").path("lease_duration").asLong(0);
         return this;
+    }
+
+    /**
+     * Lease duration of the token from the last login, in seconds.
+     *
+     * @return The lease duration, 0 for a token without expiry, -1 if this client has not logged in.
+     */
+    public long getTokenLeaseSeconds() {
+        return tokenLeaseSeconds;
     }
 
     /**
@@ -146,10 +159,11 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public BaoClient write(String path, Map<String, String> data) {
+        // Serialized with Jackson so that quotes, backslashes and control characters in values are escaped.
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + path,
                 "POST",
-                toJsonString(data));
+                new HashMap<String, Object>(data));
 
         if (!RestClient.isSuccessfulResponse(response)) {
             logger.errorv(
@@ -266,7 +280,8 @@ public class BaoClient {
     }
 
     /**
-     * Lists secret keys under a given path in KVv2 store.
+     * Lists secret keys under a given path in KVv2 store. Same semantics as {@link #kv1ListKeys}: direct
+     * children only (sub-paths are returned with a trailing "/"), empty list if the path does not exist.
      *
      * @param kvMountPath      The mount path of the KV store.
      * @param secretPathPrefix The prefix path under which to list keys (e.g.
@@ -275,12 +290,22 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public List<String> kv2ListKeys(String kvMountPath, String secretPathPrefix) {
+        if (secretPathPrefix == null) {
+            secretPathPrefix = "";
+        }
         String listPath = "v1/" + kvMountPath + "/metadata/"
                 + (secretPathPrefix.isEmpty() ? "" : secretPathPrefix + "/");
 
+        // LIST (not SCAN): supported by both OpenBao and HashiCorp Vault, needs only the "list" capability.
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 listPath,
-                "SCAN");
+                "LIST");
+
+        if (response.statusCode() == 404) {
+            // If the path does not exist, return an empty list.
+            logger.debugv("No keys found at path: {0}. Returning empty list.", listPath);
+            return List.of();
+        }
 
         if (!RestClient.isSuccessfulResponse(response)) {
             logger.errorv(
@@ -338,25 +363,95 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public BaoClient kv2Upsert(String kvMountPath, String secretPath, Map<String, String> data) {
-        write(kvMountPath + "/data/" + secretPath, Map.of("data", toJsonString(data)));
+        // KVv2 expects the secret as a JSON object in the "data" field: {"data": {"key": "value"}}.
+        Map<String, Object> body = new HashMap<>();
+        body.put("data", data);
+
+        HttpResponse<JsonNode> response = httpClient.sendRequest(
+                "v1/" + kvMountPath + "/data/" + secretPath,
+                "POST",
+                body);
+
+        if (!RestClient.isSuccessfulResponse(response)) {
+            logger.errorv(
+                    "Failed to write data. Response code: {0} body: {1}",
+                    response.statusCode(),
+                    response.body());
+            throw new BaoClientException("Failed to write data to path '" + secretPath + "': '" + response.body() + "'",
+                    response.statusCode());
+        }
+        logger.debug("Successfully wrote data to path: '" + secretPath + "'");
         return this;
     }
 
-    // Helper methods for JSON conversion.
+    /**
+     * Encrypts data with a Transit key. The key is created on first use if the token's policy allows it.
+     *
+     * @param transitMountPath The mount path of the Transit engine (e.g. "transit").
+     * @param keyName          The name of the Transit key.
+     * @param plaintext        The data to encrypt.
+     * @param associatedData   Associated data (AAD) bound to the ciphertext; the same value is required to
+     *                         decrypt. Requires an AEAD key type such as aes256-gcm96.
+     * @return The ciphertext, e.g. "vault:v1:...".
+     * @throws BaoClientException if the operation fails.
+     */
+    public String transitEncrypt(String transitMountPath, String keyName, byte[] plaintext, byte[] associatedData) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("plaintext", Base64.getEncoder().encodeToString(plaintext));
+        body.put("associated_data", Base64.getEncoder().encodeToString(associatedData));
 
-    private String toJsonString(Map<String, String> data) {
-        StringBuilder bodyBuilder = new StringBuilder("{");
-        for (Map.Entry<String, String> entry : data.entrySet()) {
-            bodyBuilder.append("\"").append(entry.getKey()).append("\":");
-            bodyBuilder.append("\"").append(entry.getValue()).append("\"");
-            bodyBuilder.append(",");
+        HttpResponse<JsonNode> response = httpClient.sendRequest(
+                "v1/" + transitMountPath + "/encrypt/" + keyName,
+                "POST",
+                body);
+
+        if (!RestClient.isSuccessfulResponse(response)) {
+            throw new BaoClientException("Failed to encrypt with Transit key '" + keyName + "': HTTP "
+                    + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
         }
-        if (!data.isEmpty()) {
-            bodyBuilder.setLength(bodyBuilder.length() - 1); // Remove trailing comma
+        JsonNode ciphertext = response.body().path("data").path("ciphertext");
+        if (!ciphertext.isTextual() || ciphertext.asText().isEmpty()) {
+            throw new BaoClientException("Transit encrypt with key '" + keyName + "' returned no ciphertext: HTTP "
+                    + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
         }
-        bodyBuilder.append("}");
-        return bodyBuilder.toString();
+        return ciphertext.asText();
     }
+
+    /**
+     * Decrypts Transit ciphertext.
+     *
+     * @param transitMountPath The mount path of the Transit engine (e.g. "transit").
+     * @param keyName          The name of the Transit key.
+     * @param ciphertext       The ciphertext returned by {@link #transitEncrypt}.
+     * @param associatedData   The associated data given at encryption.
+     * @return The plaintext.
+     * @throws BaoClientException if the operation fails, including when the associated data does not match
+     *                            (HTTP 400 "message authentication failed").
+     */
+    public byte[] transitDecrypt(String transitMountPath, String keyName, String ciphertext, byte[] associatedData) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("ciphertext", ciphertext);
+        body.put("associated_data", Base64.getEncoder().encodeToString(associatedData));
+
+        HttpResponse<JsonNode> response = httpClient.sendRequest(
+                "v1/" + transitMountPath + "/decrypt/" + keyName,
+                "POST",
+                body);
+
+        if (!RestClient.isSuccessfulResponse(response)) {
+            throw new BaoClientException("Failed to decrypt with Transit key '" + keyName + "': HTTP "
+                    + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
+        }
+        // Empty plaintext is valid (returned as ""), a missing field is not.
+        JsonNode plaintext = response.body().path("data").path("plaintext");
+        if (!plaintext.isTextual()) {
+            throw new BaoClientException("Transit decrypt with key '" + keyName + "' returned no plaintext: HTTP "
+                    + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
+        }
+        return Base64.getDecoder().decode(plaintext.asText());
+    }
+
+    // Helper methods for JSON conversion.
 
     private List<String> fromJsonNodeToListString(JsonNode arrayNode) {
         if (arrayNode == null || !arrayNode.isArray()) {

@@ -32,7 +32,7 @@ jobs:
           build-mode: none
           config: |
             paths-ignore:
-              - src/compat/26.2
+              - vault/src/compat/26.2
 
       - name: Build
         run: ./mvnw clean package -DskipTests -Pkeycloak-current

@@ -5,11 +5,23 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>io.github.nordix</groupId>
-  <artifactId>secrets-provider</artifactId>
-  <version>1.1.0-SNAPSHOT</version>
+  <artifactId>keycloak-secrets-provider-parent</artifactId>
+  <version>2.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
 
-  <name>Vault SPI Provider and Secrets Manager Admin API Extension for Keycloak</name>
+  <name>Keycloak Secrets Provider for OpenBao and HashiCorp Vault</name>
   <url>https://github.com/Nordix/keycloak-secrets-vault-provider</url>
+
+  <modules>
+    <!-- Shared code (OpenBao / Vault client), shaded into each provider jar -->
+    <module>common</module>
+    <!-- Vault SPI provider and Secrets Manager admin REST API extension -->
+    <module>vault</module>
+    <!-- Realm key providers with keys protected by OpenBao / HashiCorp Vault Transit -->
+    <module>realm-keys</module>
+    <!-- OTP credential provider with secrets protected by OpenBao / HashiCorp Vault Transit -->
+    <module>otp</module>
+  </modules>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -36,12 +48,16 @@
     <version.maven.shade.plugin>3.5.1</version.maven.shade.plugin>
     <version.maven.exec.plugin>3.7.0</version.maven.exec.plugin>
     <version.maven.build.helper.plugin>3.8.0</version.maven.build.helper.plugin>
-    <version.certy>0.5.0</version.certy>
   </properties>
 
-  <!-- Manage dependency versions -->
+  <!-- Manage dependency versions for all modules -->
   <dependencyManagement>
     <dependencies>
+      <dependency>
+        <groupId>io.github.nordix</groupId>
+        <artifactId>keycloak-secrets-provider-common</artifactId>
+        <version>${project.version}</version>
+      </dependency>
       <dependency>
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>
@@ -49,81 +65,78 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-    </dependencies>
-  </dependencyManagement>
+      <dependency>
+        <groupId>org.keycloak.testframework</groupId>
+        <artifactId>keycloak-test-framework-bom</artifactId>
+        <version>${version.keycloak}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
 
-  <dependencies>
-    <!-- External dependencies -->
-    <dependency>
-      <groupId>org.keycloak</groupId>
-      <artifactId>keycloak-services</artifactId>
-      <version>${version.keycloak}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak</groupId>
-      <artifactId>keycloak-core</artifactId>
-      <version>${version.keycloak}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak</groupId>
-      <artifactId>keycloak-server-spi</artifactId>
-      <version>${version.keycloak}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak</groupId>
-      <artifactId>keycloak-server-spi-private</artifactId>
-      <version>${version.keycloak}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
+      <dependency>
+        <groupId>org.keycloak</groupId>
+        <artifactId>keycloak-services</artifactId>
+        <version>${version.keycloak}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.keycloak</groupId>
+        <artifactId>keycloak-core</artifactId>
+        <version>${version.keycloak}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.keycloak</groupId>
+        <artifactId>keycloak-server-spi</artifactId>
+        <version>${version.keycloak}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.keycloak</groupId>
+        <artifactId>keycloak-server-spi-private</artifactId>
+        <version>${version.keycloak}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.keycloak</groupId>
+        <artifactId>keycloak-model-jpa</artifactId>
+        <version>${version.keycloak}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
         <groupId>org.keycloak</groupId>
         <artifactId>keycloak-model-infinispan</artifactId>
         <version>${version.keycloak}</version>
         <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-databind</artifactId>
-      <version>${version.jackson.core}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.jboss.logging</groupId>
-      <artifactId>jboss-logging</artifactId>
-      <version>${version.jboss.logging}</version>
-      <scope>provided</scope>
-    </dependency>
+      </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>${version.jackson.core}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.jboss.logging</groupId>
+        <artifactId>jboss-logging</artifactId>
+        <version>${version.jboss.logging}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.jboss.logmanager</groupId>
+        <artifactId>jboss-logmanager</artifactId>
+        <version>${version.jboss.logmanager}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>fi.protonode</groupId>
+        <artifactId>certy</artifactId>
+        <version>${version.certy}</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
-    <!-- Test dependencies -->
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-api</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.platform</groupId>
-      <artifactId>junit-platform-launcher</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.jboss.logmanager</groupId>
-      <artifactId>jboss-logmanager</artifactId>
-      <version>${version.jboss.logmanager}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>fi.protonode</groupId>
-      <artifactId>certy</artifactId>
-      <version>${version.certy}</version>
-      <scope>test</scope>
-    </dependency>
-
-  </dependencies>
-
-  <!-- Manage Maven plugin versions and configuration for submodules -->
+  <!-- Manage Maven plugin versions and common configuration for all modules -->
   <build>
     <pluginManagement>
       <plugins>
@@ -144,292 +157,88 @@
             </compilerArgs>
           </configuration>
         </plugin>
-        <!-- Unit tests config -->
         <plugin>
           <artifactId>maven-surefire-plugin</artifactId>
           <version>${version.maven.surefire.plugin}</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <version>${version.maven.failsafe.plugin}</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>${version.maven.jar.plugin}</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>${version.maven.install.plugin}</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>${version.maven.deploy.plugin}</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-project-info-reports-plugin</artifactId>
+          <version>${version.maven.project-info-reports.plugin}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-checkstyle-plugin</artifactId>
+          <version>${version.maven.checkstyle.plugin}</version>
           <configuration>
-            <systemPropertyVariables>
-              <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
-              <logging.configuration>file:///${project.basedir}/testing/configs/logging.properties</logging.configuration>
-            </systemPropertyVariables>
+            <configLocation>${maven.multiModuleProjectDirectory}/.checkstyle.xml</configLocation>
+            <consoleOutput>true</consoleOutput>
+            <failsOnError>true</failsOnError>
           </configuration>
+        </plugin>
+        <plugin>
+          <groupId>io.smallrye</groupId>
+          <artifactId>smallrye-open-api-maven-plugin</artifactId>
+          <version>${version.smallrye.openapi}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>build-helper-maven-plugin</artifactId>
+          <version>${version.maven.build.helper.plugin}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>${version.maven.exec.plugin}</version>
+        </plugin>
+        <!-- Shades the common module into a provider jar under the module's own package
+             (property shade.relocation.package), so provider jars can be deployed together
+             without class clashes. Only the common module is included; other dependencies are provided. -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-shade-plugin</artifactId>
+          <version>${version.maven.shade.plugin}</version>
+          <executions>
+            <execution>
+              <id>shade-common</id>
+              <phase>package</phase>
+              <goals>
+                <goal>shade</goal>
+              </goals>
+              <configuration>
+                <artifactSet>
+                  <includes>
+                    <include>io.github.nordix:keycloak-secrets-provider-common</include>
+                  </includes>
+                </artifactSet>
+                <relocations>
+                  <relocation>
+                    <pattern>io.github.nordix.baoclient</pattern>
+                    <shadedPattern>${shade.relocation.package}</shadedPattern>
+                  </relocation>
+                </relocations>
+                <dependencyReducedPomLocation>${project.build.directory}/dependency-reduced-pom.xml</dependencyReducedPomLocation>
+              </configuration>
+            </execution>
+          </executions>
         </plugin>
       </plugins>
     </pluginManagement>
-
-    <plugins>
-      <!-- Integration test -->
-      <plugin>
-        <artifactId>maven-failsafe-plugin</artifactId>
-        <version>${version.maven.failsafe.plugin}</version>
-        <configuration>
-          <systemPropertyVariables>
-            <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
-            <logging.configuration>file:///${project.basedir}/testing/configs/logging.properties</logging.configuration>
-          </systemPropertyVariables>
-        </configuration>
-        <executions>
-          <execution>
-            <goals>
-              <goal>integration-test</goal>
-              <goal>verify</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-      <plugin>
-        <artifactId>maven-jar-plugin</artifactId>
-        <version>${version.maven.jar.plugin}</version>
-      </plugin>
-      <plugin>
-        <artifactId>maven-install-plugin</artifactId>
-        <version>${version.maven.install.plugin}</version>
-      </plugin>
-      <plugin>
-        <artifactId>maven-deploy-plugin</artifactId>
-        <version>${version.maven.deploy.plugin}</version>
-      </plugin>
-      <plugin>
-        <artifactId>maven-project-info-reports-plugin</artifactId>
-        <version>${version.maven.project-info-reports.plugin}</version>
-      </plugin>
-      <!-- Checkstyle  -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-checkstyle-plugin</artifactId>
-        <version>${version.maven.checkstyle.plugin}</version>
-        <configuration>
-          <configLocation>.checkstyle.xml</configLocation>
-          <consoleOutput>true</consoleOutput>
-          <failsOnError>true</failsOnError>
-        </configuration>
-        <executions>
-          <execution>
-            <goals>
-              <goal>check</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-      <!-- Generate OpenAPI description -->
-      <!-- config example from https://github.com/smallrye/smallrye-open-api/discussions/1353 -->
-      <plugin>
-        <groupId>io.smallrye</groupId>
-        <artifactId>smallrye-open-api-maven-plugin</artifactId>
-        <version>${version.smallrye.openapi}</version>
-        <configuration>
-          <infoTitle>Keycloak Secrets Manager</infoTitle>
-          <infoVersion>${project.version}</infoVersion>
-          <infoDescription>Manage per-realm Keycloak vault secrets stored in an external vault
-            backend. API base URL is
-            `https://&lt;KEYCLOAK_URL&gt;/admin/realms/&lt;REALM_NAME&gt;/secrets-manager/`.
-            Executing the requests require Keycloak bearer token with realm administrator
-            privileges.</infoDescription>
-          <infoContactName>Keycloak Vault Provider for OpenBao and HashiCorp Vault</infoContactName>
-          <infoContactUrl>https://github.com/Nordix/keycloak-secrets-vault-provider</infoContactUrl>
-          <scanResourceClasses>
-            <io.github.nordix.keycloak.services.secretsmanager.SecretsManagerResource>
-              /secrets-manager/</io.github.nordix.keycloak.services.secretsmanager.SecretsManagerResource>
-          </scanResourceClasses>
-        </configuration>
-        <executions>
-          <execution>
-            <goals>
-              <goal>generate-schema</goal>
-            </goals>
-            <phase>process-classes</phase>
-          </execution>
-        </executions>
-      </plugin>
-      <plugin>
-        <artifactId>maven-resources-plugin</artifactId>
-        <version>${version.maven.resources.plugin}</version>
-        <executions>
-          <execution>
-            <id>copy-openapi-to-docs</id>
-            <goals>
-              <goal>copy-resources</goal>
-            </goals>
-            <phase>process-classes</phase>
-            <configuration>
-              <outputDirectory>${project.basedir}/docs</outputDirectory>
-              <resources>
-                <resource>
-                  <directory>${project.basedir}/target/generated</directory>
-                  <includes>
-                    <include>openapi.*</include>
-                  </includes>
-                </resource>
-              </resources>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-
   </build>
-
-  <profiles>
-
-    <!-- Conditional compilation for compatibility with different Keycloak versions -->
-
-    <!-- Default profile: keycloak-current will compile against the latest Keycloak version.
-         This profile compiles the code against the latest Keycloak APIs.
-         Version is being updated by github dependabot automatically.
-         See src/compat/current/java for the code.
-    -->
-    <profile>
-      <id>keycloak-current</id>
-      <activation>
-        <activeByDefault>true</activeByDefault>
-      </activation>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>build-helper-maven-plugin</artifactId>
-            <version>${version.maven.build.helper.plugin}</version>
-            <executions>
-              <execution>
-                <phase>generate-sources</phase>
-                <goals>
-                  <goal>add-source</goal>
-                </goals>
-                <configuration>
-                  <sources>
-                    <source>src/compat/current/java</source>
-                  </sources>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-
-    <!-- Keycloak 26.2.x profile.
-         This profile compiles the code against Keycloak 26.2.x APIs.
-         See src/compat/26.2/java for the code.
-         To use this profile, run
-           ./mvnw clean package -Pkeycloak-26.2
-    -->
-    <profile>
-      <id>keycloak-26.2</id>
-      <properties>
-        <version.keycloak>26.2.4</version.keycloak>
-      </properties>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>build-helper-maven-plugin</artifactId>
-            <version>${version.maven.build.helper.plugin}</version>
-            <executions>
-              <execution>
-                <phase>generate-sources</phase>
-                <goals>
-                  <goal>add-source</goal>
-                </goals>
-                <configuration>
-                  <sources>
-                    <source>src/compat/26.2/java</source>
-                  </sources>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-
-
-
-    <!-- Integration test: manage test environment when given -DmanageTestEnv=true -->
-    <profile>
-      <id>manage-test-environment</id>
-      <activation>
-        <property>
-          <name>manageTestEnv</name>
-          <value>true</value>
-        </property>
-      </activation>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>exec-maven-plugin</artifactId>
-            <version>${version.maven.exec.plugin}</version>
-            <executions>
-              <!-- ./mvnw exec:exec@create-kind-cluster -DmanageTestEnv=true -->
-              <execution>
-                <id>create-kind-cluster</id>
-                <phase>pre-integration-test</phase>
-                <goals>
-                  <goal>exec</goal>
-                </goals>
-                <configuration>
-                  <executable>kind</executable>
-                  <arguments>
-                    <argument>create</argument>
-                    <argument>cluster</argument>
-                    <argument>--name</argument>
-                    <argument>secrets-provider</argument>
-                    <argument>--config</argument>
-                    <argument>${project.basedir}/testing/configs/kind-cluster-config.yaml</argument>
-                  </arguments>
-                </configuration>
-              </execution>
-              <!-- ./mvnw exec:java@generate-certificates -DmanageTestEnv=true -->
-              <execution>
-                <id>generate-certificates</id>
-                <phase>pre-integration-test</phase>
-                <goals>
-                  <goal>java</goal>
-                </goals>
-                <configuration>
-                  <mainClass>io.github.nordix.environment.GenerateCertificates</mainClass>
-                  <classpathScope>test</classpathScope>
-                </configuration>
-              </execution>
-              <!-- ./mvnw exec:exec@deploy-keycloak-and-openbao -DmanageTestEnv=true -->
-              <execution>
-                <id>deploy-keycloak-and-openbao</id>
-                <phase>pre-integration-test</phase>
-                <goals>
-                  <goal>exec</goal>
-                </goals>
-                <configuration>
-                  <executable>kubectl</executable>
-                  <arguments>
-                    <argument>apply</argument>
-                    <argument>-f</argument>
-                    <argument>${project.basedir}/testing/manifests</argument>
-                  </arguments>
-                </configuration>
-              </execution>
-              <!-- ./mvnw exec:exec@delete-kind-cluster -DmanageTestEnv=true -->
-              <execution>
-                <id>delete-kind-cluster</id>
-                <phase>post-integration-test</phase>
-                <goals>
-                  <goal>exec</goal>
-                </goals>
-                <configuration>
-                  <executable>kind</executable>
-                  <arguments>
-                    <argument>delete</argument>
-                    <argument>cluster</argument>
-                    <argument>--name</argument>
-                    <argument>secrets-provider</argument>
-                  </arguments>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-  </profiles>
 
 </project>

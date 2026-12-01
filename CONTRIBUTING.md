@@ -10,7 +10,7 @@ To build the project without running tests:
 ./mvnw clean package -DskipTests
 ```
 
-This compiles the source code and creates a JAR file in the `target` directory for use in subsequent steps.
+This compiles all modules and creates a JAR file in each module's `target` directory (for example `vault/target/`) for use in subsequent steps.
 
 ## Local Development Environment
 
