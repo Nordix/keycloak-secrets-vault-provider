@@ -17,11 +17,11 @@ import org.keycloak.keys.KeyProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 
-import io.github.nordix.keycloak.services.keys.ProtectedEcKeys.Family;
+import io.github.nordix.keycloak.services.keys.EcKeySupport.Family;
 
 /**
  * Replaces the built-in "ecdh-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedEcKeys}.
+ * See {@link EcKeySupport}.
  *
  * As in the built-in factory, the ECDH-ES fallback component has no "ecdhAlgorithm", so its key never matches the
  * lookup and every lookup creates another "fallback-ECDH-ES" component. With this factory, each of them also costs
@@ -31,7 +31,7 @@ public class ProtectedGeneratedEcdhKeyProviderFactory extends GeneratedEcdhKeyPr
 
     private static final Logger LOGGER = Logger.getLogger(ProtectedGeneratedEcdhKeyProviderFactory.class);
 
-    private static final ProtectedField FIELD = ProtectedField.ECDH_PRIVATE_KEY;
+    private static final ProtectedKeyField FIELD = ProtectedKeyField.ECDH_PRIVATE_KEY;
 
     @Override
     public KeyProvider create(KeycloakSession session, ComponentModel model) {
@@ -42,13 +42,13 @@ public class ProtectedGeneratedEcdhKeyProviderFactory extends GeneratedEcdhKeyPr
                     return super.loadKey(realm, m);
                 }
                 try {
-                    PublicKey publicKey = ProtectedEcKeys.decodePublicKey(m.get(ECDH_PUBLIC_KEY_KEY), Family.EC);
+                    PublicKey publicKey = EcKeySupport.decodePublicKey(m.get(ECDH_PUBLIC_KEY_KEY), Family.EC);
                     String certificatePem = m.get(Attributes.CERTIFICATE_KEY);
                     X509Certificate certificate = certificatePem != null
                             ? PemUtils.decodeCertificate(certificatePem) : null;
                     KeyWrapper metadata = createKeyWrapper(new KeyPair(publicKey, null), m.get(ECDH_ALGORITHM_KEY),
                             KeyUse.ENC, certificate);
-                    return ProtectedEcKeys.lazy(FIELD, m, metadata, Family.EC);
+                    return EcKeySupport.lazy(FIELD, m, metadata, Family.EC);
                 } catch (Exception e) {
                     // Same handling as GeneratedEcdhKeyProvider.loadKey, because create() must not throw.
                     LOGGER.debug(e.getMessage(), e);
@@ -64,7 +64,7 @@ public class ProtectedGeneratedEcdhKeyProviderFactory extends GeneratedEcdhKeyPr
             throws ComponentValidationException {
         String publicKeyBefore = model.get(ECDH_PUBLIC_KEY_KEY);
         super.validateConfiguration(session, realm, model);
-        ProtectedEcKeys.afterParentValidation(FIELD, realm, model, ECDH_PUBLIC_KEY_KEY, publicKeyBefore, Family.EC);
+        EcKeySupport.afterParentValidation(FIELD, realm, model, ECDH_PUBLIC_KEY_KEY, publicKeyBefore, Family.EC);
     }
 
     @Override

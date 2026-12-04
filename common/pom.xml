@@ -38,6 +38,11 @@
       <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>fi.protonode</groupId>
+      <artifactId>certy</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

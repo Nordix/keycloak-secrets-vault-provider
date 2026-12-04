@@ -16,18 +16,18 @@ import org.keycloak.keys.GeneratedEcdsaKeyProviderFactory;
  * {@link #TRANSIT_KEY_FIELD}. Cleartext values written before the provider was installed are still read. They are
  * encrypted on the next validateConfiguration of the component, for example by {@link RealmKeysMigration}.
  */
-final class ProtectedField {
+final class ProtectedKeyField {
 
-    static final ProtectedField PRIVATE_KEY = new ProtectedField(Attributes.PRIVATE_KEY_KEY);
-    static final ProtectedField SECRET = new ProtectedField(Attributes.SECRET_KEY);
-    static final ProtectedField ECDSA_PRIVATE_KEY = new ProtectedField(
+    static final ProtectedKeyField PRIVATE_KEY = new ProtectedKeyField(Attributes.PRIVATE_KEY_KEY);
+    static final ProtectedKeyField SECRET = new ProtectedKeyField(Attributes.SECRET_KEY);
+    static final ProtectedKeyField ECDSA_PRIVATE_KEY = new ProtectedKeyField(
             GeneratedEcdsaKeyProviderFactory.ECDSA_PRIVATE_KEY_KEY);
     // The EdDSA field name constant is protected in AbstractEddsaKeyProviderFactory.
-    static final ProtectedField EDDSA_PRIVATE_KEY = new ProtectedField("eddsaPrivateKey");
-    static final ProtectedField ECDH_PRIVATE_KEY = new ProtectedField(
+    static final ProtectedKeyField EDDSA_PRIVATE_KEY = new ProtectedKeyField("eddsaPrivateKey");
+    static final ProtectedKeyField ECDH_PRIVATE_KEY = new ProtectedKeyField(
             GeneratedEcdhKeyProviderFactory.ECDH_PRIVATE_KEY_KEY);
 
-    private static final Map<String, ProtectedField> BY_PROVIDER = Map.of(
+    private static final Map<String, ProtectedKeyField> BY_PROVIDER = Map.of(
             "rsa-generated", PRIVATE_KEY,
             "rsa-enc-generated", PRIVATE_KEY,
             "hmac-generated", SECRET,
@@ -43,17 +43,17 @@ final class ProtectedField {
 
     private final String name;
 
-    private ProtectedField(String name) {
+    private ProtectedKeyField(String name) {
         this.name = name;
     }
 
     /** Returns null if the provider is not protected. */
-    static ProtectedField forProvider(String providerId) {
+    static ProtectedKeyField forProvider(String providerId) {
         return BY_PROVIDER.get(providerId);
     }
 
     /** Returns null if the component is not of a protected type. */
-    static ProtectedField of(ComponentModel model) {
+    static ProtectedKeyField of(ComponentModel model) {
         return forProvider(model.getProviderId());
     }
 
@@ -68,7 +68,7 @@ final class ProtectedField {
 
     /** Throws if Transit fails, so that the component is never saved with the cleartext value. */
     void encrypt(ComponentModel model) {
-        TransitKeyProtection protection = TransitKeyProtection.get();
+        RealmKeyProtection protection = RealmKeyProtection.get();
         String transitKey = protection.keyName();
         try {
             model.put(name, protection.encrypt(transitKey, model.get(name)));
@@ -80,12 +80,12 @@ final class ProtectedField {
 
     /**
      * The returned supplier calls Transit only when it is invoked. The decoded value is cached by
-     * {@link TransitKeyProtection#decrypt}.
+     * {@link RealmKeyProtection#decrypt}.
      */
     <T> Supplier<T> decryptor(ComponentModel model, Function<String, T> decoder) {
         String transitKey = model.get(TRANSIT_KEY_FIELD);
         String ciphertext = model.get(name);
-        return () -> TransitKeyProtection.get().decrypt(transitKey, ciphertext, decoder);
+        return () -> RealmKeyProtection.get().decrypt(transitKey, ciphertext, decoder);
     }
 
     /** The parent factories generate a new key when the field is missing. */

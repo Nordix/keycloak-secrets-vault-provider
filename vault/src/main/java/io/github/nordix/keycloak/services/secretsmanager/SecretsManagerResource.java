@@ -9,7 +9,6 @@
 
 package io.github.nordix.keycloak.services.secretsmanager;
 
-import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Locale;
@@ -27,13 +26,12 @@ import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.ErrorResponse;
-import org.keycloak.services.resources.admin.AdminEventBuilder;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import io.github.nordix.baoclient.AuthenticatedBaoClient;
 import io.github.nordix.baoclient.BaoClient;
-import io.github.nordix.keycloak.common.ProviderConfig;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -78,8 +76,9 @@ public class SecretsManagerResource {
     private static final String SECRET_ID_REGEX = "^[a-zA-Z0-9_.-]+$";
 
     private final RealmModel realm;
-    private final ProviderConfig providerConfig;
-    private BaoClient baoClient;
+    private final AuthenticatedBaoClient client;
+    private final String kvMount;
+    private final String cacheName;
     private final String resolvedRealmPathPrefix;
     private final KeycloakSession session;
     private final AdminPermissionEvaluator auth;
@@ -87,13 +86,17 @@ public class SecretsManagerResource {
     public SecretsManagerResource(KeycloakSession session,
             RealmModel realm,
             AdminPermissionEvaluator auth,
-            AdminEventBuilder adminEvent,
-            ProviderConfig providerConfig) {
+            AuthenticatedBaoClient client,
+            String kvMount,
+            String kvPathPrefix,
+            String cacheName) {
         logger.debugv("Creating SecretResource for session: {0}, realm: {1}", session, realm.getName());
         this.realm = realm;
         this.auth = auth;
-        this.providerConfig = providerConfig;
-        this.resolvedRealmPathPrefix = providerConfig.getKvPathPrefix().replace("%realm%", realm.getName());
+        this.client = client;
+        this.kvMount = kvMount;
+        this.cacheName = cacheName;
+        this.resolvedRealmPathPrefix = kvPathPrefix.replace("%realm%", realm.getName());
         this.session = session;
     }
 
@@ -106,12 +109,10 @@ public class SecretsManagerResource {
 
         authorizeRequest();
 
-        initializeBaoClient();
-
         logger.debugv("Listing all secrets for realm {0}", realm.getName());
 
         try {
-            List<String> secretKeys = baoClient.kv1ListKeys(providerConfig.getKvMount(), resolvedRealmPathPrefix);
+            List<String> secretKeys = client.call(c -> c.kv1ListKeys(kvMount, resolvedRealmPathPrefix));
             return Response.ok(new SecretsListResponse(secretKeys)).build();
         } catch (BaoClient.BaoClientException e) {
             logger.errorv(e, "Error listing secrets for realm {0}", realm.getName());
@@ -133,14 +134,13 @@ public class SecretsManagerResource {
 
         authorizeRequest();
 
-        initializeBaoClient();
-
         logger.debugv("Retrieving secret with ID: {0} in realm {1}", id, realm.getName());
 
         validateSecretIdFormat(id);
 
         try {
-            Map<String, String> response = baoClient.kv1Get(providerConfig.getKvMount(), fullPathToSecret(id));
+            String fullPath = fullPathToSecret(id);
+            Map<String, String> response = client.call(c -> c.kv1Get(kvMount, fullPath));
             String secret = response.get(SECRET_FIELD_NAME);
 
             if (secret == null) {
@@ -180,8 +180,6 @@ public class SecretsManagerResource {
 
         authorizeRequest();
 
-        initializeBaoClient();
-
         logger.debugv("Creating/updating secret with ID: {0} in realm {1}", id, realm.getName());
 
         validateSecretIdFormat(id);
@@ -199,8 +197,11 @@ public class SecretsManagerResource {
 
         try {
             String fullPath = fullPathToSecret(id);
-            baoClient.kv1Upsert(providerConfig.getKvMount(), fullPath,
-                    Map.of(SECRET_FIELD_NAME, secretValue));
+            String value = secretValue;
+            client.call(c -> {
+                c.kv1Upsert(kvMount, fullPath, Map.of(SECRET_FIELD_NAME, value));
+                return null;
+            });
             evictSecretCache(fullPath);
             SecretResponse secretResponse = new SecretResponse(id, secretValue);
             return Response.status(Response.Status.OK).entity(secretResponse).build();
@@ -227,15 +228,16 @@ public class SecretsManagerResource {
 
         authorizeRequest();
 
-        initializeBaoClient();
-
         logger.debugv("Deleting secret with ID: {0} in realm {1}", id, realm.getName());
 
         validateSecretIdFormat(id);
 
         try {
             String fullPath = fullPathToSecret(id);
-            baoClient.kv1Delete(providerConfig.getKvMount(), fullPath);
+            client.call(c -> {
+                c.kv1Delete(kvMount, fullPath);
+                return null;
+            });
             evictSecretCache(fullPath);
             return Response.noContent().build();
         } catch (BaoClient.BaoClientException e) {
@@ -249,26 +251,6 @@ public class SecretsManagerResource {
      */
     private void authorizeRequest() {
         auth.realm().requireManageRealm();
-    }
-
-    /**
-     * Login to OpenBao/HashiCorp Vault.
-     */
-    private void initializeBaoClient() {
-        this.baoClient = new BaoClient(providerConfig.getAddress())
-                .withConnectTimeout(java.time.Duration.ofSeconds(providerConfig.getConnectTimeoutSeconds()))
-                .withRequestTimeout(java.time.Duration.ofSeconds(providerConfig.getRequestTimeoutSeconds()));
-        if (providerConfig.getCaCertificateFile() != null && !providerConfig.getCaCertificateFile().isEmpty()) {
-            this.baoClient.withCaCertificateFile(providerConfig.getCaCertificateFile());
-        }
-
-        try {
-            this.baoClient.loginWithKubernetes(providerConfig.getServiceAccountFile(), providerConfig.getRole());
-        } catch (IOException e) {
-            logger.errorv(e, "Failed to login to OpenBao/Vault using Kubernetes auth for realm {0}",
-                    realm.getName());
-            throw new RuntimeException("Failed to login to OpenBao/Vault using Kubernetes auth: " + e.getMessage(), e);
-        }
     }
 
     /**
@@ -296,7 +278,7 @@ public class SecretsManagerResource {
     }
 
     private void evictSecretCache(String fullPath) {
-        if (providerConfig.getCacheName() == null || providerConfig.getCacheName().isEmpty()) {
+        if (cacheName == null || cacheName.isEmpty()) {
             return;
         }
 
@@ -304,7 +286,7 @@ public class SecretsManagerResource {
 
         logger.debugv("Evicting secret cache (key: {0})", cacheKey);
         session.getProvider(InfinispanConnectionProvider.class)
-                .getCache(providerConfig.getCacheName()).remove(cacheKey);
+                .getCache(cacheName).remove(cacheKey);
     }
 
     /**

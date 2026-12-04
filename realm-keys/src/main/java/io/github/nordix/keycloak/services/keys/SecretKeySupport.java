@@ -22,14 +22,14 @@ import org.keycloak.keys.SecretKeyProviderUtils;
  * change by decoding the secret, so the size is stored separately in {@link #SIZE_FIELD}. Unlike RSA and EC keys,
  * there is no public part to check the decrypted secret against.
  */
-final class ProtectedSecretKeys {
+final class SecretKeySupport {
 
-    static final ProtectedField FIELD = ProtectedField.SECRET;
+    static final ProtectedKeyField FIELD = ProtectedKeyField.SECRET;
 
     /** Size in bytes. Not returned by the admin REST API. */
     static final String SIZE_FIELD = "secretsProviderSecretSize";
 
-    private ProtectedSecretKeys() {
+    private SecretKeySupport() {
     }
 
     /**

@@ -27,7 +27,7 @@ import org.keycloak.models.RealmModel;
  * cleartext. The validateConfiguration of the parent factories reads only the public key, so it works unchanged on
  * encrypted components.
  */
-final class ProtectedEcKeys {
+final class EcKeySupport {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -44,7 +44,7 @@ final class ProtectedEcKeys {
         }
     }
 
-    private ProtectedEcKeys() {
+    private EcKeySupport() {
     }
 
     static PublicKey decodePublicKey(String base64, Family family) throws GeneralSecurityException {
@@ -53,7 +53,7 @@ final class ProtectedEcKeys {
     }
 
     /** {@code metadata} must not contain the private key, which is decrypted when the key is used. */
-    static KeyWrapper lazy(ProtectedField field, ComponentModel model, KeyWrapper metadata, Family family) {
+    static KeyWrapper lazy(ProtectedKeyField field, ComponentModel model, KeyWrapper metadata, Family family) {
         PublicKey publicKey = (PublicKey) metadata.getPublicKey();
         return new LazyPrivateKeyWrapper(metadata,
                 field.decryptor(model, base64 -> decodeMatching(base64, publicKey, family)));
@@ -64,7 +64,7 @@ final class ProtectedEcKeys {
      *
      * @param publicKeyBefore public key field value before the parent validation, to detect a new key pair
      */
-    static void afterParentValidation(ProtectedField field, RealmModel realm, ComponentModel model,
+    static void afterParentValidation(ProtectedKeyField field, RealmModel realm, ComponentModel model,
             String publicKeyField, String publicKeyBefore, Family family) {
         PublicKey publicKey;
         try {
@@ -89,7 +89,7 @@ final class ProtectedEcKeys {
      * which needs the private key. create() must not call Transit, so the certificate is generated and stored here,
      * in the base64 DER format of the built-in providers. It is kept until the key pair changes.
      */
-    private static void generateCertificateIfRequested(ProtectedField field, RealmModel realm, ComponentModel model,
+    private static void generateCertificateIfRequested(ProtectedKeyField field, RealmModel realm, ComponentModel model,
             PublicKey publicKey, Family family) {
         if (!Boolean.parseBoolean(model.get(Attributes.EC_GENERATE_CERTIFICATE_KEY))
                 || model.get(Attributes.CERTIFICATE_KEY) != null) {

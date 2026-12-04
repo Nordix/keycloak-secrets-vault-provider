@@ -22,8 +22,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
 import org.infinispan.Cache;
 
-import io.github.nordix.baoclient.BaoClient;
-import io.github.nordix.keycloak.common.ProviderConfig;
+import io.github.nordix.baoclient.AuthenticatedBaoClient;
 
 public class SecretsProvider implements VaultProvider {
 
@@ -36,16 +35,19 @@ public class SecretsProvider implements VaultProvider {
     private static final String SECRET_ID_REGEX = "^[a-zA-Z0-9_.:-]+$";
 
     private final String realm;
-    private final ProviderConfig config;
+    private final AuthenticatedBaoClient client;
+    private final String kvMount;
     private String pathPrefix;
     private final Cache<String, String> secretsCache;
 
-    public SecretsProvider(String realm, ProviderConfig config, KeycloakSession session) {
-        logger.debugv("Initializing SecretsProvider for realm {0} with config: {1}", realm, config);
+    public SecretsProvider(String realm, AuthenticatedBaoClient client, String kvMount, String kvPathPrefix,
+            String cacheName, KeycloakSession session) {
+        logger.debugv("Initializing SecretsProvider for realm {0}", realm);
         this.realm = realm;
-        this.config = config;
+        this.client = client;
+        this.kvMount = kvMount;
 
-        pathPrefix = config.getKvPathPrefix().replace("%realm%", realm);
+        pathPrefix = kvPathPrefix.replace("%realm%", realm);
 
         // Remove trailing slash if present.
         if (pathPrefix.endsWith("/")) {
@@ -53,8 +55,8 @@ public class SecretsProvider implements VaultProvider {
         }
 
         // Get the Infinispan cache for client secrets.
-        if (config.getCacheName() != null && !config.getCacheName().isEmpty()) {
-            this.secretsCache = session.getProvider(InfinispanConnectionProvider.class).getCache(config.getCacheName());
+        if (cacheName != null && !cacheName.isEmpty()) {
+            this.secretsCache = session.getProvider(InfinispanConnectionProvider.class).getCache(cacheName);
         } else {
             this.secretsCache = null;
         }
@@ -160,24 +162,7 @@ public class SecretsProvider implements VaultProvider {
     }
 
     private String fetchSecretFromServer(String fullPath, String fieldName) {
-        BaoClient client = new BaoClient(config.getAddress())
-                .withConnectTimeout(java.time.Duration.ofSeconds(config.getConnectTimeoutSeconds()))
-                .withRequestTimeout(java.time.Duration.ofSeconds(config.getRequestTimeoutSeconds()));
-
-        if (config.getCaCertificateFile() != null) {
-            client.withCaCertificateFile(config.getCaCertificateFile());
-        }
-
-        try {
-            client.loginWithKubernetes(config.getServiceAccountFile(), config.getRole());
-        } catch (IOException e) {
-            logger.errorv("IOException while logging in to Kubernetes for path {0} and field {1}", fullPath, fieldName,
-                    e);
-            throw new RuntimeException("IOException while logging in to Kubernetes", e);
-        }
-
-        Map<String, String> secretValues = client.kv1Get(config.getKvMount(), fullPath);
-
+        Map<String, String> secretValues = client.call(c -> c.kv1Get(kvMount, fullPath));
         return secretValues.get(fieldName);
     }
 

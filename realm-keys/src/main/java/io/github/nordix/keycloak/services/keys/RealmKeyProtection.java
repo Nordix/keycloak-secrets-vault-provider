@@ -2,6 +2,8 @@ package io.github.nordix.keycloak.services.keys;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -9,6 +11,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
  * Encrypts and decrypts realm key material with Transit for all protected key providers.
@@ -23,9 +26,9 @@ import io.github.nordix.baoclient.AuthenticatedBaoClient;
  * {@link AuthenticatedBaoClient}, transit-mount (default "transit") and transit-key (default "keycloak-realm-keys").
  * The operator creates the Transit key; Keycloak only encrypts and decrypts with it.
  */
-public final class TransitKeyProtection {
+public final class RealmKeyProtection {
 
-    private static Logger logger = Logger.getLogger(TransitKeyProtection.class);
+    private static Logger logger = Logger.getLogger(RealmKeyProtection.class);
 
     /** Scope of the options in the keys SPI. No key provider has this ID. */
     public static final String CONFIG_PROVIDER = "secrets-provider";
@@ -34,24 +37,24 @@ public final class TransitKeyProtection {
 
     private static final byte[] AAD = "keycloak-realm-key:v1".getBytes(StandardCharsets.UTF_8);
 
-    private static volatile TransitKeyProtection instance;
+    private static volatile RealmKeyProtection instance;
 
     private final AuthenticatedBaoClient client;
     private final String mount;
     private final String keyName;
-    private final Map<String, Object> cache = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Object>> cache = new ConcurrentHashMap<>();
 
-    TransitKeyProtection(AuthenticatedBaoClient client, String mount, String keyName) {
+    RealmKeyProtection(AuthenticatedBaoClient client, String mount, String keyName) {
         this.client = client;
         this.mount = mount;
         this.keyName = keyName;
     }
 
     /** Created on first use because the postInit order of the factories is not guaranteed. */
-    public static TransitKeyProtection get() {
-        TransitKeyProtection result = instance;
+    public static RealmKeyProtection get() {
+        RealmKeyProtection result = instance;
         if (result == null) {
-            synchronized (TransitKeyProtection.class) {
+            synchronized (RealmKeyProtection.class) {
                 result = instance;
                 if (result == null) {
                     result = fromConfig(Config.scope("keys", CONFIG_PROVIDER));
@@ -62,12 +65,17 @@ public final class TransitKeyProtection {
         return result;
     }
 
-    private static TransitKeyProtection fromConfig(Config.Scope scope) {
-        AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(scope::get, OPTION_PREFIX);
+    private static RealmKeyProtection fromConfig(Config.Scope scope) {
+        AuthenticatedBaoClient client;
+        try {
+            client = AuthenticatedBaoClient.fromOptions(scope::get);
+        } catch (InvalidOptionException e) {
+            throw new IllegalArgumentException(OPTION_PREFIX + e.option() + " " + e.problem(), e);
+        }
         String mount = scope.get("transit-mount", "transit");
         String keyName = scope.get("transit-key", "keycloak-realm-keys");
         logger.infof("Realm key protection: %s mount=%s transitKey=%s", client.describe(), mount, keyName);
-        return new TransitKeyProtection(client, mount, keyName);
+        return new RealmKeyProtection(client, mount, keyName);
     }
 
     /** Transit key for new ciphertext. Existing ciphertext is decrypted with the key name stored next to it. */
@@ -83,12 +91,35 @@ public final class TransitKeyProtection {
     /**
      * The decoded value is cached by Transit key and ciphertext, so every caller of a ciphertext must use the same
      * decoder. The cache survives realm cache invalidation, which drops the keys decoded by Keycloak.
+     * Concurrent callers of the same ciphertext share one Transit call. No lock is held during the call, so a slow
+     * OpenBao delays only the callers of that ciphertext. A failed decrypt is not cached.
      */
     @SuppressWarnings("unchecked")
     public <T> T decrypt(String transitKey, String ciphertext, Function<String, T> decoder) {
-        return (T) cache.computeIfAbsent(transitKey + "|" + ciphertext, k -> {
-            byte[] plaintext = client.call(c -> c.transitDecrypt(mount, transitKey, ciphertext, AAD.clone()));
-            return decoder.apply(new String(plaintext, StandardCharsets.UTF_8));
-        });
+        String cacheKey = transitKey + "|" + ciphertext;
+        CompletableFuture<Object> future = cache.get(cacheKey);
+        if (future == null) {
+            CompletableFuture<Object> created = new CompletableFuture<>();
+            future = cache.putIfAbsent(cacheKey, created);
+            if (future == null) {
+                future = created;
+                try {
+                    byte[] plaintext = client.call(c -> c.transitDecrypt(mount, transitKey, ciphertext, AAD.clone()));
+                    created.complete(decoder.apply(new String(plaintext, StandardCharsets.UTF_8)));
+                } catch (RuntimeException | Error e) {
+                    cache.remove(cacheKey, created);
+                    created.completeExceptionally(e);
+                    throw e;
+                }
+            }
+        }
+        try {
+            return (T) future.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException) {
+                throw (RuntimeException) e.getCause();
+            }
+            throw e;
+        }
     }
 }

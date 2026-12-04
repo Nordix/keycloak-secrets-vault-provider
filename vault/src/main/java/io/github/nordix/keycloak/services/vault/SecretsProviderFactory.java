@@ -14,7 +14,8 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.vault.VaultProvider;
 import org.keycloak.vault.VaultProviderFactory;
 
-import io.github.nordix.keycloak.common.ProviderConfig;
+import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.InvalidOptionException;
 
 public class SecretsProviderFactory implements VaultProviderFactory {
 
@@ -22,19 +23,32 @@ public class SecretsProviderFactory implements VaultProviderFactory {
     private static final String CMD_LINE_OPTION_PREFIX = "--spi-vault--secrets-provider--";
     private static Logger logger = Logger.getLogger(SecretsProviderFactory.class);
 
-    private ProviderConfig config;
-
+    private AuthenticatedBaoClient client;
+    private String kvMount;
+    private String kvPathPrefix;
+    private String cacheName;
 
     @Override
     public void init(Scope scopedConfig) {
-        config = new ProviderConfig(scopedConfig, CMD_LINE_OPTION_PREFIX);
-        logger.debugv("Initializing secrets-provider with {0}", config);
+        try {
+            client = AuthenticatedBaoClient.fromOptions(scopedConfig::get);
+        } catch (InvalidOptionException e) {
+            throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + e.option() + " " + e.problem(), e);
+        }
+        kvMount = scopedConfig.get("kv-mount", "secret");
+        kvPathPrefix = scopedConfig.get("kv-path-prefix", "keycloak/%realm%");
+        cacheName = scopedConfig.get("cache-name");
+        if (!"1".equals(scopedConfig.get("kv-version", "1"))) {
+            throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + "kv-version only '1' is supported");
+        }
+        logger.debugv("Initializing secrets-provider with {0} kv-mount={1} kv-path-prefix={2} cache-name={3}",
+                client.describe(), kvMount, kvPathPrefix, cacheName == null ? "<disabled>" : cacheName);
     }
-
 
     @Override
     public VaultProvider create(KeycloakSession session) {
-        return new SecretsProvider(session.getContext().getRealm().getName(), config, session);
+        return new SecretsProvider(session.getContext().getRealm().getName(), client, kvMount, kvPathPrefix,
+                cacheName, session);
     }
 
     @Override
@@ -51,6 +65,5 @@ public class SecretsProviderFactory implements VaultProviderFactory {
     public String getId() {
         return PROVIDER_ID;
     }
-
 
 }

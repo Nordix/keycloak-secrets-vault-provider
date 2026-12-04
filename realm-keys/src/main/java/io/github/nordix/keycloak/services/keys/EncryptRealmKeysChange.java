@@ -52,7 +52,7 @@ public class EncryptRealmKeysChange implements CustomSqlChange {
         KeycloakSession session = ThreadLocalSessionContext.getCurrentSession();
         logger.debugf("generateStatements: thread=%s session=%s keysScope.transitKey=%s",
                 Thread.currentThread().getName(), session != null,
-                Config.scope("keys", TransitKeyProtection.CONFIG_PROVIDER).get("transit-key"));
+                Config.scope("keys", RealmKeyProtection.CONFIG_PROVIDER).get("transit-key"));
 
         String fail = System.getenv(FAIL_ENV);
         if ("generate".equals(fail)) {
@@ -72,7 +72,7 @@ public class EncryptRealmKeysChange implements CustomSqlChange {
                 while (rs.next()) {
                     String providerId = rs.getString(3);
                     String field = rs.getString(5);
-                    ProtectedField protectedField = ProtectedField.forProvider(providerId);
+                    ProtectedKeyField protectedField = ProtectedKeyField.forProvider(providerId);
                     if (protectedField == null || !field.equals(protectedField.name())) {
                         continue;
                     }

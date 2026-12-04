@@ -21,9 +21,9 @@ import org.keycloak.provider.ConfigurationValidationHelper;
  * The private key PEM is stored as Transit ciphertext. The certificate and kid stay cleartext, so the public key is
  * available without calling Transit.
  */
-final class ProtectedRsaKeys {
+final class RsaKeySupport {
 
-    static final ProtectedField FIELD = ProtectedField.PRIVATE_KEY;
+    static final ProtectedKeyField FIELD = ProtectedKeyField.PRIVATE_KEY;
 
     /** Gives access to {@code AbstractRsaKeyProvider.createKeyWrapper}, which is protected. */
     @FunctionalInterface
@@ -31,7 +31,7 @@ final class ProtectedRsaKeys {
         KeyWrapper create(KeyPair keyPair, X509Certificate certificate, KeyUse keyUse);
     }
 
-    private ProtectedRsaKeys() {
+    private RsaKeySupport() {
     }
 
     /** The public key comes from the certificate. The private key is decrypted when it is used. */

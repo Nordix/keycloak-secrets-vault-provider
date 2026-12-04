@@ -38,7 +38,7 @@ public final class RealmKeysMigration {
             entry.put("id", c.getId());
             entry.put("name", c.getName());
             entry.put("providerId", c.getProviderId());
-            entry.put("encrypted", ProtectedField.of(c).isEncrypted(c));
+            entry.put("encrypted", ProtectedKeyField.of(c).isEncrypted(c));
             return entry;
         }).toList();
     }
@@ -47,7 +47,7 @@ public final class RealmKeysMigration {
     public static List<String> encryptRealm(KeycloakSession session, RealmModel realm) {
         List<String> updated = new ArrayList<>();
         for (ComponentModel component : protectedComponents(realm)) {
-            if (ProtectedField.of(component).isEncrypted(component)) {
+            if (ProtectedKeyField.of(component).isEncrypted(component)) {
                 continue;
             }
             realm.updateComponent(component);
@@ -104,7 +104,7 @@ public final class RealmKeysMigration {
 
     private static List<ComponentModel> protectedComponents(RealmModel realm) {
         return realm.getComponentsStream(realm.getId(), KeyProvider.class.getName())
-                .filter(c -> ProtectedField.of(c) != null)
+                .filter(c -> ProtectedKeyField.of(c) != null)
                 .toList();
     }
 }

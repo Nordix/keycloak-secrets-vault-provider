@@ -16,7 +16,8 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.services.resources.admin.ext.AdminRealmResourceProvider;
 import org.keycloak.services.resources.admin.ext.AdminRealmResourceProviderFactory;
 
-import io.github.nordix.keycloak.common.ProviderConfig;
+import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.InvalidOptionException;
 
 public class SecretsManagerProviderFactory implements AdminRealmResourceProviderFactory {
 
@@ -24,18 +25,32 @@ public class SecretsManagerProviderFactory implements AdminRealmResourceProvider
     private static final String PROVIDER_ID = "secrets-manager";
     private static final String CMD_LINE_OPTION_PREFIX = "--spi-admin-realm-restapi-extension--secrets-manager--";
 
-    private ProviderConfig config;
+    private AuthenticatedBaoClient client;
+    private String kvMount;
+    private String kvPathPrefix;
+    private String cacheName;
 
     @Override
     public void init(Scope scopedConfig) {
-        config = new ProviderConfig(scopedConfig, CMD_LINE_OPTION_PREFIX);
-        logger.debugv("Initializing secrets-manager with {0}", config);
+        try {
+            client = AuthenticatedBaoClient.fromOptions(scopedConfig::get);
+        } catch (InvalidOptionException e) {
+            throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + e.option() + " " + e.problem(), e);
+        }
+        kvMount = scopedConfig.get("kv-mount", "secret");
+        kvPathPrefix = scopedConfig.get("kv-path-prefix", "keycloak/%realm%");
+        cacheName = scopedConfig.get("cache-name");
+        if (!"1".equals(scopedConfig.get("kv-version", "1"))) {
+            throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + "kv-version only '1' is supported");
+        }
+        logger.debugv("Initializing secrets-manager with {0} kv-mount={1} kv-path-prefix={2} cache-name={3}",
+                client.describe(), kvMount, kvPathPrefix, cacheName == null ? "<disabled>" : cacheName);
     }
 
     @Override
     public AdminRealmResourceProvider create(KeycloakSession session) {
         logger.debug("Creating SecretManagerProvider");
-        return new SecretsManagerProvider(config);
+        return new SecretsManagerProvider(client, kvMount, kvPathPrefix, cacheName);
     }
 
     @Override

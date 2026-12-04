@@ -70,6 +70,12 @@ public class BaoClient {
         return this;
     }
 
+    /** Uses a client shared with other BaoClients instead of building one per BaoClient. */
+    public BaoClient withHttpClient(java.net.http.HttpClient client) {
+        httpClient.withHttpClient(client);
+        return this;
+    }
+
     /**
      * Sets the authentication token to be used by the HTTP client.
      *

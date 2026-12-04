@@ -16,13 +16,13 @@ import org.keycloak.models.RealmModel;
 
 /**
  * Replaces the built-in "hmac-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedSecretKeys}.
+ * See {@link SecretKeySupport}.
  */
 public class ProtectedGeneratedHmacKeyProviderFactory extends GeneratedHmacKeyProviderFactory {
 
     @Override
     public GeneratedHmacKeyProvider create(KeycloakSession session, ComponentModel model) {
-        if (!ProtectedSecretKeys.FIELD.isEncrypted(model)) {
+        if (!SecretKeySupport.FIELD.isEncrypted(model)) {
             return super.create(session, model);
         }
         return new ProtectedHmacKeyProvider(model);
@@ -31,12 +31,12 @@ public class ProtectedGeneratedHmacKeyProviderFactory extends GeneratedHmacKeyPr
     @Override
     public void validateConfiguration(KeycloakSession session, RealmModel realm, ComponentModel model)
             throws ComponentValidationException {
-        if (ProtectedSecretKeys.FIELD.isEncrypted(model)
-                && ProtectedSecretKeys.validateEncrypted(model, getDefaultKeySize())) {
+        if (SecretKeySupport.FIELD.isEncrypted(model)
+                && SecretKeySupport.validateEncrypted(model, getDefaultKeySize())) {
             return;
         }
         super.validateConfiguration(session, realm, model);
-        ProtectedSecretKeys.encrypt(model);
+        SecretKeySupport.encrypt(model);
     }
 
     @Override
@@ -50,14 +50,14 @@ public class ProtectedGeneratedHmacKeyProviderFactory extends GeneratedHmacKeyPr
         private final ComponentModel model;
 
         ProtectedHmacKeyProvider(ComponentModel model) {
-            super(ProtectedSecretKeys.withoutSecretDecoding(model));
+            super(SecretKeySupport.withoutSecretDecoding(model));
             this.model = model;
         }
 
         @Override
         public Stream<KeyWrapper> getKeysStream() {
             // Same algorithm default as GeneratedHmacKeyProvider.
-            return Stream.of(ProtectedSecretKeys.keyWrapper(model, KeyUse.SIG, KeyType.OCT,
+            return Stream.of(SecretKeySupport.keyWrapper(model, KeyUse.SIG, KeyType.OCT,
                     model.get(Attributes.ALGORITHM_KEY, Algorithm.HS256)));
         }
     }

@@ -15,13 +15,13 @@ import org.keycloak.models.RealmModel;
 
 /**
  * Replaces the built-in "aes-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedSecretKeys}.
+ * See {@link SecretKeySupport}.
  */
 public class ProtectedGeneratedAesKeyProviderFactory extends GeneratedAesKeyProviderFactory {
 
     @Override
     public GeneratedAesKeyProvider create(KeycloakSession session, ComponentModel model) {
-        if (!ProtectedSecretKeys.FIELD.isEncrypted(model)) {
+        if (!SecretKeySupport.FIELD.isEncrypted(model)) {
             return super.create(session, model);
         }
         return new ProtectedAesKeyProvider(model);
@@ -30,12 +30,12 @@ public class ProtectedGeneratedAesKeyProviderFactory extends GeneratedAesKeyProv
     @Override
     public void validateConfiguration(KeycloakSession session, RealmModel realm, ComponentModel model)
             throws ComponentValidationException {
-        if (ProtectedSecretKeys.FIELD.isEncrypted(model)
-                && ProtectedSecretKeys.validateEncrypted(model, getDefaultKeySize())) {
+        if (SecretKeySupport.FIELD.isEncrypted(model)
+                && SecretKeySupport.validateEncrypted(model, getDefaultKeySize())) {
             return;
         }
         super.validateConfiguration(session, realm, model);
-        ProtectedSecretKeys.encrypt(model);
+        SecretKeySupport.encrypt(model);
     }
 
     @Override
@@ -49,13 +49,13 @@ public class ProtectedGeneratedAesKeyProviderFactory extends GeneratedAesKeyProv
         private final ComponentModel model;
 
         ProtectedAesKeyProvider(ComponentModel model) {
-            super(ProtectedSecretKeys.withoutSecretDecoding(model));
+            super(SecretKeySupport.withoutSecretDecoding(model));
             this.model = model;
         }
 
         @Override
         public Stream<KeyWrapper> getKeysStream() {
-            return Stream.of(ProtectedSecretKeys.keyWrapper(model, KeyUse.ENC, KeyType.OCT, Algorithm.AES));
+            return Stream.of(SecretKeySupport.keyWrapper(model, KeyUse.ENC, KeyType.OCT, Algorithm.AES));
         }
     }
 }

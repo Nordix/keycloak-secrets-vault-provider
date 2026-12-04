@@ -16,16 +16,23 @@ import org.keycloak.services.resources.admin.AdminEventBuilder;
 import org.keycloak.services.resources.admin.ext.AdminRealmResourceProvider;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 
-import io.github.nordix.keycloak.common.ProviderConfig;
+import io.github.nordix.baoclient.AuthenticatedBaoClient;
 
 public class SecretsManagerProvider implements AdminRealmResourceProvider {
 
     private static Logger logger = Logger.getLogger(SecretsManagerProvider.class);
-    private final ProviderConfig providerConfig;
+    private final AuthenticatedBaoClient client;
+    private final String kvMount;
+    private final String kvPathPrefix;
+    private final String cacheName;
 
-    public SecretsManagerProvider(ProviderConfig providerConfig) {
+    public SecretsManagerProvider(AuthenticatedBaoClient client, String kvMount, String kvPathPrefix,
+            String cacheName) {
         logger.debugf("Creating SecretManagerProvider instance");
-        this.providerConfig = providerConfig;
+        this.client = client;
+        this.kvMount = kvMount;
+        this.kvPathPrefix = kvPathPrefix;
+        this.cacheName = cacheName;
     }
 
     @Override
@@ -37,6 +44,6 @@ public class SecretsManagerProvider implements AdminRealmResourceProvider {
     public Object getResource(KeycloakSession session, RealmModel realm, AdminPermissionEvaluator auth,
             AdminEventBuilder adminEvent) {
         logger.debugv("Creating SecretManagerProvider for session: {0}, realm: {1}", session, realm.getName());
-        return new SecretsManagerResource(session, realm, auth, adminEvent, providerConfig);
+        return new SecretsManagerResource(session, realm, auth, client, kvMount, kvPathPrefix, cacheName);
     }
 }

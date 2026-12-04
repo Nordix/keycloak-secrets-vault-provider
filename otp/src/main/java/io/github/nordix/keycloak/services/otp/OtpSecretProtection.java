@@ -19,6 +19,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
  * Encrypts OTP secrets with keys derived from a random 32-byte seed that is wrapped by Transit.
@@ -104,8 +105,13 @@ public final class OtpSecretProtection {
     }
 
     private static OtpSecretProtection fromConfig(Config.Scope scope) {
-        AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(scope::get,
-                "--spi-credential--" + CONFIG_PROVIDER + "--");
+        AuthenticatedBaoClient client;
+        try {
+            client = AuthenticatedBaoClient.fromOptions(scope::get);
+        } catch (InvalidOptionException e) {
+            throw new IllegalArgumentException("--spi-credential--" + CONFIG_PROVIDER + "--" + e.option() + " "
+                    + e.problem(), e);
+        }
         String mount = scope.get("transit-mount", "transit");
         String keyName = scope.get("transit-key", "keycloak-otp");
         int seedMaxUses = scope.getInt("seed-max-uses", 1000);
@@ -152,19 +158,30 @@ public final class OtpSecretProtection {
         return new String(aesGcm(Cipher.DECRYPT_MODE, key, nonce, ciphertext), StandardCharsets.UTF_8);
     }
 
-    private synchronized CurrentSeed acquireSeed(String transitKey) {
-        CurrentSeed current = currentSeeds.get(transitKey);
-        if (current == null || current.uses >= seedMaxUses) {
-            byte[] seed = randomBytes(SEED_LENGTH);
-            transitEncrypts.incrementAndGet();
-            String wrapped = client.call(c -> c.transitEncrypt(mount, transitKey, seed, AAD));
-            seedCache.put(cacheKey(transitKey, wrapped), seed);
-            current = new CurrentSeed(seed, wrapped);
-            currentSeeds.put(transitKey, current);
-            logger.debugf("New OTP seed for Transit key %s", transitKey);
+    /**
+     * The Transit call for a new seed runs without holding the lock, so a slow OpenBao does not block encryptions
+     * that can still use the current seed. Callers that need a new seed at the same time each wrap their own; the
+     * last one becomes the current seed.
+     */
+    private CurrentSeed acquireSeed(String transitKey) {
+        synchronized (this) {
+            CurrentSeed current = currentSeeds.get(transitKey);
+            if (current != null && current.uses < seedMaxUses) {
+                current.uses++;
+                return current;
+            }
         }
-        current.uses++;
-        return current;
+        byte[] seed = randomBytes(SEED_LENGTH);
+        transitEncrypts.incrementAndGet();
+        String wrapped = client.call(c -> c.transitEncrypt(mount, transitKey, seed, AAD));
+        seedCache.put(cacheKey(transitKey, wrapped), seed);
+        CurrentSeed fresh = new CurrentSeed(seed, wrapped);
+        fresh.uses = 1;
+        synchronized (this) {
+            currentSeeds.put(transitKey, fresh);
+        }
+        logger.debugf("New OTP seed for Transit key %s", transitKey);
+        return fresh;
     }
 
     /** Not synchronized, so a slow Transit decrypt blocks only the login that needs it. */

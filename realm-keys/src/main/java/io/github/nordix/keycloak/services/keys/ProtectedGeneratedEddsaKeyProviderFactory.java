@@ -13,17 +13,17 @@ import org.keycloak.keys.KeyProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 
-import io.github.nordix.keycloak.services.keys.ProtectedEcKeys.Family;
+import io.github.nordix.keycloak.services.keys.EcKeySupport.Family;
 
 /**
  * Replaces the built-in "eddsa-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedEcKeys}.
+ * See {@link EcKeySupport}.
  */
 public class ProtectedGeneratedEddsaKeyProviderFactory extends GeneratedEddsaKeyProviderFactory {
 
     private static final Logger LOGGER = Logger.getLogger(ProtectedGeneratedEddsaKeyProviderFactory.class);
 
-    private static final ProtectedField FIELD = ProtectedField.EDDSA_PRIVATE_KEY;
+    private static final ProtectedKeyField FIELD = ProtectedKeyField.EDDSA_PRIVATE_KEY;
 
     @Override
     public KeyProvider create(KeycloakSession session, ComponentModel model) {
@@ -34,10 +34,10 @@ public class ProtectedGeneratedEddsaKeyProviderFactory extends GeneratedEddsaKey
                     return super.loadKey(realm, m);
                 }
                 try {
-                    PublicKey publicKey = ProtectedEcKeys.decodePublicKey(m.get(EDDSA_PUBLIC_KEY_KEY), Family.EDDSA);
+                    PublicKey publicKey = EcKeySupport.decodePublicKey(m.get(EDDSA_PUBLIC_KEY_KEY), Family.EDDSA);
                     KeyWrapper metadata = createKeyWrapper(new KeyPair(publicKey, null),
                             m.get(EDDSA_ELLIPTIC_CURVE_KEY));
-                    return ProtectedEcKeys.lazy(FIELD, m, metadata, Family.EDDSA);
+                    return EcKeySupport.lazy(FIELD, m, metadata, Family.EDDSA);
                 } catch (Exception e) {
                     // Same handling as GeneratedEddsaKeyProvider.loadKey, because create() must not throw.
                     LOGGER.debug(e.getMessage(), e);
@@ -53,7 +53,7 @@ public class ProtectedGeneratedEddsaKeyProviderFactory extends GeneratedEddsaKey
             throws ComponentValidationException {
         String publicKeyBefore = model.get(EDDSA_PUBLIC_KEY_KEY);
         super.validateConfiguration(session, realm, model);
-        ProtectedEcKeys.afterParentValidation(FIELD, realm, model, EDDSA_PUBLIC_KEY_KEY, publicKeyBefore,
+        EcKeySupport.afterParentValidation(FIELD, realm, model, EDDSA_PUBLIC_KEY_KEY, publicKeyBefore,
                 Family.EDDSA);
     }
 

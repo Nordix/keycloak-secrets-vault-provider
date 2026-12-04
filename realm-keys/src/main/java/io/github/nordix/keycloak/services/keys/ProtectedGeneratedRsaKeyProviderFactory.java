@@ -14,7 +14,7 @@ import org.keycloak.models.RealmModel;
 
 /**
  * Replaces the built-in "rsa-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedRsaKeys}.
+ * See {@link RsaKeySupport}.
  */
 public class ProtectedGeneratedRsaKeyProviderFactory extends GeneratedRsaKeyProviderFactory {
 
@@ -36,10 +36,10 @@ public class ProtectedGeneratedRsaKeyProviderFactory extends GeneratedRsaKeyProv
         return new AbstractRsaKeyProvider(session.getContext().getRealm(), model) {
             @Override
             public KeyWrapper loadKey(RealmModel realm, ComponentModel m) {
-                if (!ProtectedRsaKeys.FIELD.isEncrypted(m)) {
+                if (!RsaKeySupport.FIELD.isEncrypted(m)) {
                     return super.loadKey(realm, m);
                 }
-                return ProtectedRsaKeys.loadEncryptedKey(m, this::createKeyWrapper);
+                return RsaKeySupport.loadEncryptedKey(m, this::createKeyWrapper);
             }
         };
     }
@@ -47,11 +47,11 @@ public class ProtectedGeneratedRsaKeyProviderFactory extends GeneratedRsaKeyProv
     @Override
     public void validateConfiguration(KeycloakSession session, RealmModel realm, ComponentModel model)
             throws ComponentValidationException {
-        if (ProtectedRsaKeys.FIELD.isEncrypted(model) && ProtectedRsaKeys.validateEncrypted(model, defaultKeySize)) {
+        if (RsaKeySupport.FIELD.isEncrypted(model) && RsaKeySupport.validateEncrypted(model, defaultKeySize)) {
             return;
         }
         super.validateConfiguration(session, realm, model);
-        ProtectedRsaKeys.FIELD.encrypt(model);
+        RsaKeySupport.FIELD.encrypt(model);
     }
 
     @Override

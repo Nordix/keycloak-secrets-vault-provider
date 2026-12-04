@@ -17,17 +17,17 @@ import org.keycloak.keys.KeyProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 
-import io.github.nordix.keycloak.services.keys.ProtectedEcKeys.Family;
+import io.github.nordix.keycloak.services.keys.EcKeySupport.Family;
 
 /**
  * Replaces the built-in "ecdsa-generated" key provider factory by using the same provider ID.
- * See {@link ProtectedEcKeys}.
+ * See {@link EcKeySupport}.
  */
 public class ProtectedGeneratedEcdsaKeyProviderFactory extends GeneratedEcdsaKeyProviderFactory {
 
     private static final Logger LOGGER = Logger.getLogger(ProtectedGeneratedEcdsaKeyProviderFactory.class);
 
-    private static final ProtectedField FIELD = ProtectedField.ECDSA_PRIVATE_KEY;
+    private static final ProtectedKeyField FIELD = ProtectedKeyField.ECDSA_PRIVATE_KEY;
 
     @Override
     public KeyProvider create(KeycloakSession session, ComponentModel model) {
@@ -38,14 +38,14 @@ public class ProtectedGeneratedEcdsaKeyProviderFactory extends GeneratedEcdsaKey
                     return super.loadKey(realm, m);
                 }
                 try {
-                    PublicKey publicKey = ProtectedEcKeys.decodePublicKey(m.get(ECDSA_PUBLIC_KEY_KEY), Family.EC);
+                    PublicKey publicKey = EcKeySupport.decodePublicKey(m.get(ECDSA_PUBLIC_KEY_KEY), Family.EC);
                     String certificatePem = m.get(Attributes.CERTIFICATE_KEY);
                     X509Certificate certificate = certificatePem != null
                             ? PemUtils.decodeCertificate(certificatePem) : null;
                     String algorithm = convertECDomainParmNistRepToJWSAlgorithm(m.get(ECDSA_ELLIPTIC_CURVE_KEY));
                     KeyWrapper metadata = createKeyWrapper(new KeyPair(publicKey, null), algorithm, KeyUse.SIG,
                             certificate);
-                    return ProtectedEcKeys.lazy(FIELD, m, metadata, Family.EC);
+                    return EcKeySupport.lazy(FIELD, m, metadata, Family.EC);
                 } catch (Exception e) {
                     // Same handling as GeneratedEcdsaKeyProvider.loadKey, because create() must not throw.
                     LOGGER.debug(e.getMessage(), e);
@@ -61,7 +61,7 @@ public class ProtectedGeneratedEcdsaKeyProviderFactory extends GeneratedEcdsaKey
             throws ComponentValidationException {
         String publicKeyBefore = model.get(ECDSA_PUBLIC_KEY_KEY);
         super.validateConfiguration(session, realm, model);
-        ProtectedEcKeys.afterParentValidation(FIELD, realm, model, ECDSA_PUBLIC_KEY_KEY, publicKeyBefore, Family.EC);
+        EcKeySupport.afterParentValidation(FIELD, realm, model, ECDSA_PUBLIC_KEY_KEY, publicKeyBefore, Family.EC);
     }
 
     @Override

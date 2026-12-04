@@ -52,6 +52,10 @@ public class RestClient {
     private Duration connectionTimeout = DEFAULT_CONNECTION_TIMEOUT;
     private Duration requestTimeout = DEFAULT_REQUEST_TIMEOUT;
 
+    // Built once and reused: each JDK HttpClient owns a connection pool and threads that end only when the
+    // client is garbage collected.
+    private HttpClient httpClient;
+
     public RestClient(URI baseUrl) {
         this.baseUrl = baseUrl;
     }
@@ -62,9 +66,11 @@ public class RestClient {
 
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(baseUrl.resolve(endpoint))
-                .timeout(requestTimeout)
-                .header("Content-Type", CONTENT_TYPE_JSON);
+                .timeout(requestTimeout);
 
+        if (headers.keySet().stream().noneMatch("Content-Type"::equalsIgnoreCase)) {
+            requestBuilder.header("Content-Type", CONTENT_TYPE_JSON);
+        }
         headers.forEach(requestBuilder::header);
 
         HttpRequest.BodyPublisher publisher;
@@ -135,6 +141,7 @@ public class RestClient {
     public RestClient withConnectTimeout(Duration connectionTimeout) {
         Objects.requireNonNull(connectionTimeout, "Connection timeout must not be null");
         this.connectionTimeout = connectionTimeout;
+        this.httpClient = null;
         return this;
     }
 
@@ -150,6 +157,13 @@ public class RestClient {
             throw new IllegalArgumentException("CA certificate file does not exist: " + caCertificateFile);
         }
         this.caCertificateFile = caCertificateFile;
+        this.httpClient = null;
+        return this;
+    }
+
+    /** Uses a client shared with other RestClients instead of building one. */
+    public RestClient withHttpClient(HttpClient httpClient) {
+        this.httpClient = Objects.requireNonNull(httpClient, "HTTP client must not be null");
         return this;
     }
 
@@ -165,11 +179,24 @@ public class RestClient {
         return response.statusCode() / 100 == 4 || response.statusCode() / 100 == 5;
     }
 
-    private HttpClient getHttpClient() {
+    private synchronized HttpClient getHttpClient() {
+        if (httpClient == null) {
+            httpClient = newHttpClient(connectionTimeout, caCertificateFile);
+        }
+        return httpClient;
+    }
+
+    /**
+     * Redirects are not followed: the JDK client resends custom headers such as X-Vault-Token to the redirect
+     * target, also on another host.
+     *
+     * @param caCertificateFile PEM file of trusted CAs, or null for the JVM trust store.
+     */
+    public static HttpClient newHttpClient(Duration connectionTimeout, String caCertificateFile) {
         Builder clientBuilder = HttpClient.newBuilder();
 
         clientBuilder.connectTimeout(connectionTimeout);
-        clientBuilder.followRedirects(HttpClient.Redirect.NORMAL);
+        clientBuilder.followRedirects(HttpClient.Redirect.NEVER);
 
         if (caCertificateFile != null) {
             try {

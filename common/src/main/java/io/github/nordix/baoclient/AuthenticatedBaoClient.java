@@ -10,11 +10,14 @@ package io.github.nordix.baoclient;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -29,10 +32,7 @@ import org.jboss.logging.Logger;
  * Token auth uses a static token that is never renewed and is meant for development and testing only.
  * <p>
  * Each login creates a new {@link BaoClient}, so calls running on other threads keep using their old client
- * until they finish.
- * <p>
- * Option names and defaults are the same as for the vault provider. In addition, auth-method can be token,
- * which takes the token from the token option.
+ * until they finish. All BaoClients share one HTTP client, and with it the connection pool.
  */
 public final class AuthenticatedBaoClient {
 
@@ -65,23 +65,27 @@ public final class AuthenticatedBaoClient {
     }
 
     /**
-     * @param option       Returns null for an unset option.
-     * @param optionPrefix Command line option prefix for error messages, such as "--spi-keys--secrets-provider--".
-     * @throws IllegalArgumentException if an option is missing or invalid.
+     * @param option Returns null for an unset option.
+     * @throws InvalidOptionException if an option is missing or invalid.
      */
-    public static AuthenticatedBaoClient fromOptions(Function<String, String> option, String optionPrefix) {
-        return fromOptions(option, optionPrefix, Clock.systemUTC());
+    public static AuthenticatedBaoClient fromOptions(Function<String, String> option) {
+        return fromOptions(option, Clock.systemUTC());
     }
 
-    static AuthenticatedBaoClient fromOptions(Function<String, String> option, String optionPrefix, Clock clock) {
+    static AuthenticatedBaoClient fromOptions(Function<String, String> option, Clock clock) {
         String address = option.apply("address");
         if (address == null || address.isBlank()) {
-            throw new IllegalArgumentException(optionPrefix + "address must be provided");
+            throw new InvalidOptionException("address", "must be provided");
         }
-        URI uri = URI.create(address);
+        URI uri;
+        try {
+            uri = URI.create(address);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidOptionException("address", "is not a valid URL: " + e.getMessage());
+        }
         String caCertificateFile = option.apply("ca-certificate-file");
-        Duration connectTimeout = Duration.ofSeconds(intOption(option, optionPrefix, "connect-timeout-seconds", 3));
-        Duration requestTimeout = Duration.ofSeconds(intOption(option, optionPrefix, "request-timeout-seconds", 10));
+        Duration connectTimeout = Duration.ofSeconds(intOption(option, "connect-timeout-seconds", 3));
+        Duration requestTimeout = Duration.ofSeconds(intOption(option, "request-timeout-seconds", 10));
         String authMethod = valueOr(option.apply("auth-method"), AUTH_KUBERNETES);
         String serviceAccountFile = valueOr(option.apply("service-account-file"), DEFAULT_SERVICE_ACCOUNT_FILE);
         String role = option.apply("role");
@@ -90,36 +94,29 @@ public final class AuthenticatedBaoClient {
         switch (authMethod) {
             case AUTH_KUBERNETES:
                 if (role == null || role.isBlank()) {
-                    throw new IllegalArgumentException(optionPrefix + "role must be provided for auth-method "
-                            + AUTH_KUBERNETES);
+                    throw new InvalidOptionException("role", "must be provided for auth-method " + AUTH_KUBERNETES);
                 }
                 break;
             case AUTH_TOKEN:
                 if (token == null || token.isBlank()) {
-                    throw new IllegalArgumentException(optionPrefix + "token must be provided for auth-method "
-                            + AUTH_TOKEN);
+                    throw new InvalidOptionException("token", "must be provided for auth-method " + AUTH_TOKEN);
                 }
                 break;
             default:
-                throw new IllegalArgumentException(optionPrefix + "auth-method must be " + AUTH_KUBERNETES + " or "
-                        + AUTH_TOKEN + ", got '" + authMethod + "'");
+                throw new InvalidOptionException("auth-method", "must be " + AUTH_KUBERNETES + " or " + AUTH_TOKEN
+                        + ", got '" + authMethod + "'");
         }
         if (caCertificateFile != null && !Files.isReadable(Paths.get(caCertificateFile))) {
-            throw new IllegalArgumentException(optionPrefix + "ca-certificate-file does not exist or is not readable: "
+            throw new InvalidOptionException("ca-certificate-file", "does not exist or is not readable: "
                     + caCertificateFile);
         }
         if ("https".equalsIgnoreCase(uri.getScheme()) && caCertificateFile == null) {
-            logger.warnf("%sca-certificate-file is not provided for HTTPS connection, using the JVM trust store",
-                    optionPrefix);
+            logger.warnf("No CA certificate file for %s, using the JVM trust store", uri);
         }
 
-        Supplier<BaoClient> factory = () -> {
-            BaoClient client = new BaoClient(uri).withConnectTimeout(connectTimeout).withRequestTimeout(requestTimeout);
-            if (caCertificateFile != null) {
-                client.withCaCertificateFile(caCertificateFile);
-            }
-            return client;
-        };
+        SharedHttpClient httpClient = new SharedHttpClient(connectTimeout, caCertificateFile);
+        Supplier<BaoClient> factory = () -> new BaoClient(uri).withHttpClient(httpClient.get())
+                .withRequestTimeout(requestTimeout);
         String description = "address=" + uri + " auth-method=" + authMethod
                 + (AUTH_KUBERNETES.equals(authMethod) ? " role=" + role + " service-account-file=" + serviceAccountFile
                         : "");
@@ -194,7 +191,7 @@ public final class AuthenticatedBaoClient {
         return new Session(client, refreshAt);
     }
 
-    private static int intOption(Function<String, String> option, String optionPrefix, String name, int defaultValue) {
+    private static int intOption(Function<String, String> option, String name, int defaultValue) {
         String value = option.apply(name);
         if (value == null) {
             return defaultValue;
@@ -202,7 +199,7 @@ public final class AuthenticatedBaoClient {
         try {
             return Integer.parseInt(value.trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(optionPrefix + name + " must be an integer, got '" + value + "'", e);
+            throw new InvalidOptionException(name, "must be an integer, got '" + value + "'");
         }
     }
 
@@ -222,6 +219,46 @@ public final class AuthenticatedBaoClient {
 
         boolean needsRefresh(Instant now) {
             return refreshAt != null && !now.isBefore(refreshAt);
+        }
+    }
+
+    /**
+     * One HTTP client for all logins. It is rebuilt when the CA file changes, which is checked at login, so a
+     * rotated CA is trusted from the next login on.
+     */
+    private static final class SharedHttpClient {
+        private final Duration connectTimeout;
+        private final String caCertificateFile;
+        private HttpClient client;
+        private FileTime builtFor;
+
+        SharedHttpClient(Duration connectTimeout, String caCertificateFile) {
+            this.connectTimeout = connectTimeout;
+            this.caCertificateFile = caCertificateFile;
+        }
+
+        synchronized HttpClient get() {
+            FileTime modified = caModified();
+            if (client == null || !Objects.equals(modified, builtFor)) {
+                if (client != null) {
+                    logger.infof("CA certificate file %s changed, creating a new HTTP client", caCertificateFile);
+                }
+                client = RestClient.newHttpClient(connectTimeout, caCertificateFile);
+                builtFor = modified;
+            }
+            return client;
+        }
+
+        private FileTime caModified() {
+            if (caCertificateFile == null) {
+                return null;
+            }
+            try {
+                return Files.getLastModifiedTime(Paths.get(caCertificateFile));
+            } catch (IOException e) {
+                // Keep the current client; building a new one would fail on the same file.
+                return builtFor;
+            }
         }
     }
 }

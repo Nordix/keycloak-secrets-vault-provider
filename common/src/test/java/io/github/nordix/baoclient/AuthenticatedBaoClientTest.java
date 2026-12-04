@@ -52,6 +52,8 @@ class AuthenticatedBaoClientTest {
     private volatile long leaseSeconds = 100;
     private final MutableClock clock = new MutableClock();
     private Path serviceAccountFile;
+    private final Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger redirectTargetHits = new AtomicInteger();
 
     @BeforeEach
     void startServer() throws IOException {
@@ -65,12 +67,21 @@ class AuthenticatedBaoClientTest {
             respond(exchange, 200, Map.of("auth", Map.of("client_token", token, "lease_duration", leaseSeconds)));
         });
         server.createContext("/v1/secret/x", exchange -> {
+            clientPorts.add(exchange.getRemoteAddress().getPort());
             String token = exchange.getRequestHeaders().getFirst("X-Vault-Token");
             if (token == null || revoked.contains(token)) {
                 respond(exchange, 403, Map.of("errors", List.of("permission denied")));
             } else {
                 respond(exchange, 200, Map.of("data", Map.of("token", token)));
             }
+        });
+        server.createContext("/v1/secret/redirect", exchange -> {
+            exchange.getResponseHeaders().set("Location", "/v1/secret/target");
+            respond(exchange, 307, Map.of());
+        });
+        server.createContext("/v1/secret/target", exchange -> {
+            redirectTargetHits.incrementAndGet();
+            respond(exchange, 200, Map.of("data", Map.of("token", "redirected")));
         });
         server.start();
     }
@@ -152,7 +163,7 @@ class AuthenticatedBaoClientTest {
         Map<String, String> options = baseOptions();
         options.put("auth-method", "token");
         options.put("token", "static-token");
-        AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(options::get, "--test--", clock);
+        AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(options::get, clock);
 
         Assertions.assertEquals("static-token", read(client));
         revoked.add("static-token");
@@ -173,17 +184,42 @@ class AuthenticatedBaoClientTest {
     }
 
     @Test
+    void reusesConnectionAcrossCallsAndLogins() {
+        AuthenticatedBaoClient client = kubernetesClient();
+        read(client);
+        read(client);
+        clock.advance(Duration.ofSeconds(80));
+        Assertions.assertEquals("tok-2", read(client));
+
+        Assertions.assertEquals(1, clientPorts.size(), "client ports " + clientPorts);
+    }
+
+    @Test
+    void doesNotFollowRedirects() {
+        AuthenticatedBaoClient client = kubernetesClient();
+
+        BaoClient.BaoClientException e = Assertions.assertThrows(BaoClient.BaoClientException.class,
+                () -> client.call(c -> c.kv1Get("secret", "redirect")));
+        Assertions.assertEquals(307, e.getStatusCode());
+        Assertions.assertEquals(0, redirectTargetHits.get());
+    }
+
+    @Test
     void validatesOptions() {
-        assertInvalid(Map.of(), "--test--address must be provided");
-        assertInvalid(Map.of("address", "http://x"), "--test--role must be provided for auth-method kubernetes");
+        assertInvalid(Map.of(), "address", "must be provided");
+        InvalidOptionException url = Assertions.assertThrows(InvalidOptionException.class,
+                () -> AuthenticatedBaoClient.fromOptions(Map.of("address", "http://x y")::get));
+        Assertions.assertEquals("address", url.option());
+        Assertions.assertTrue(url.problem().startsWith("is not a valid URL: "), url.problem());
+        assertInvalid(Map.of("address", "http://x"), "role", "must be provided for auth-method kubernetes");
         assertInvalid(Map.of("address", "http://x", "auth-method", "token"),
-                "--test--token must be provided for auth-method token");
+                "token", "must be provided for auth-method token");
         assertInvalid(Map.of("address", "http://x", "auth-method", "userpass"),
-                "--test--auth-method must be kubernetes or token, got 'userpass'");
+                "auth-method", "must be kubernetes or token, got 'userpass'");
         assertInvalid(Map.of("address", "http://x", "role", "r", "request-timeout-seconds", "ten"),
-                "--test--request-timeout-seconds must be an integer, got 'ten'");
+                "request-timeout-seconds", "must be an integer, got 'ten'");
         assertInvalid(Map.of("address", "http://x", "role", "r", "ca-certificate-file", "/nonexistent/ca.pem"),
-                "--test--ca-certificate-file does not exist or is not readable: /nonexistent/ca.pem");
+                "ca-certificate-file", "does not exist or is not readable: /nonexistent/ca.pem");
     }
 
     @Test
@@ -191,7 +227,7 @@ class AuthenticatedBaoClientTest {
         Map<String, String> options = baseOptions();
         options.put("auth-method", "token");
         options.put("token", "static-token");
-        String description = AuthenticatedBaoClient.fromOptions(options::get, "--test--", clock).describe();
+        String description = AuthenticatedBaoClient.fromOptions(options::get, clock).describe();
 
         Assertions.assertFalse(description.contains("static-token"), description);
         Assertions.assertTrue(description.contains("auth-method=token"), description);
@@ -201,7 +237,7 @@ class AuthenticatedBaoClientTest {
         Map<String, String> options = baseOptions();
         options.put("role", "test-role");
         options.put("service-account-file", serviceAccountFile.toString());
-        return AuthenticatedBaoClient.fromOptions(options::get, "--test--", clock);
+        return AuthenticatedBaoClient.fromOptions(options::get, clock);
     }
 
     private Map<String, String> baseOptions() {
@@ -214,10 +250,11 @@ class AuthenticatedBaoClientTest {
         return client.call(c -> c.kv1Get("secret", "x")).get("token");
     }
 
-    private static void assertInvalid(Map<String, String> options, String message) {
-        IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
-                () -> AuthenticatedBaoClient.fromOptions(options::get, "--test--"));
-        Assertions.assertEquals(message, e.getMessage());
+    private static void assertInvalid(Map<String, String> options, String option, String problem) {
+        InvalidOptionException e = Assertions.assertThrows(InvalidOptionException.class,
+                () -> AuthenticatedBaoClient.fromOptions(options::get));
+        Assertions.assertEquals(option, e.option());
+        Assertions.assertEquals(problem, e.problem());
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, Object body)
