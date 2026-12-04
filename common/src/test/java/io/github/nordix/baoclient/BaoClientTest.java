@@ -239,7 +239,7 @@ class BaoClientTest {
     }
 
     /**
-     * Stub OpenBao: answers every request with the given status and JSON body, records the last request.
+     * Answers every request with the given status and JSON body and records the last request.
      */
     private static final class StubServer implements AutoCloseable {
         private final HttpServer server;
@@ -282,11 +282,6 @@ class BaoClientTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /**
-     * Secret values are sent as valid JSON and arrive unchanged, including characters that need escaping.
-     * Before the fix, quotes and newlines produced invalid JSON (HTTP 400) and a backslash was
-     * interpreted as a JSON escape ("a\b" stored as "a" + backspace).
-     */
     @Test
     void testWriteEscapesValues() throws Exception {
         List<String> values = List.of("plain", "a\"b", "a\\b", "a\\nb", "line1\nline2", "tab\there", "räksmörgås €",
@@ -300,10 +295,6 @@ class BaoClientTest {
         }
     }
 
-    /**
-     * Values without characters that need escaping are serialized exactly as before the fix
-     * (same JSON text), so existing writes are not affected.
-     */
     @Test
     void testWritePlainValuesUnchanged() throws Exception {
         try (StubServer stub = new StubServer(204, "")) {
@@ -312,10 +303,6 @@ class BaoClientTest {
         }
     }
 
-    /**
-     * kv1ListKeys and kv2ListKeys behave the same: LIST method (supported by OpenBao and HashiCorp Vault),
-     * direct children with sub-paths ending in "/", empty list on 404, exception on other errors.
-     */
     @Test
     void testListKeysKv1AndKv2Aligned() throws Exception {
         record Variant(String name, String expectedPath, java.util.function.BiFunction<BaoClient, String, List<String>> list) {
@@ -347,8 +334,8 @@ class BaoClientTest {
     }
 
     /**
-     * KVv2 write sends the secret as a JSON object under "data" (OpenBao path_data.go: TypeMap).
-     * Before the fix the object was sent as a JSON string, which OpenBao rejected with HTTP 400.
+     * OpenBao declares the KVv2 "data" field as a map (TypeMap in path_data.go) and rejects a JSON string in it
+     * with HTTP 400.
      */
     @Test
     void testKv2UpsertBody() throws Exception {
@@ -367,9 +354,6 @@ class BaoClientTest {
         }
     }
 
-    /**
-     * Kubernetes login sends the role and token as JSON fields.
-     */
     @Test
     void testLoginBody() throws Exception {
         Path tokenFile = tempDir.resolve("token");
@@ -395,8 +379,8 @@ class BaoClientTest {
     }
 
     /**
-     * A successful response without ciphertext must fail, not return an empty string that would be stored as the key.
-     * OpenBao returns such a response e.g. when the request path reaches another endpoint (transit/keys/...).
+     * A successful response without ciphertext must fail, otherwise an empty string would be stored as the key.
+     * OpenBao returns such a response when the request path reaches another endpoint, such as transit/keys/.
      */
     @Test
     void testTransitEncryptWithoutCiphertextFails() throws Exception {

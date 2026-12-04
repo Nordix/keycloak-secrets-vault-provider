@@ -12,6 +12,7 @@ package io.github.nordix.keycloak.services.secretsmanager;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.microprofile.openapi.annotations.Operation;
@@ -27,6 +28,7 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.ErrorResponse;
 import org.keycloak.services.resources.admin.AdminEventBuilder;
+import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -46,7 +48,7 @@ import jakarta.ws.rs.core.Response;
 @Tag(name = "Secrets Manager")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
-abstract public class SecretsManagerResource {
+public class SecretsManagerResource {
 
     private static Logger logger = Logger.getLogger(SecretsManagerResource.class);
 
@@ -80,13 +82,16 @@ abstract public class SecretsManagerResource {
     private BaoClient baoClient;
     private final String resolvedRealmPathPrefix;
     private final KeycloakSession session;
+    private final AdminPermissionEvaluator auth;
 
     public SecretsManagerResource(KeycloakSession session,
             RealmModel realm,
+            AdminPermissionEvaluator auth,
             AdminEventBuilder adminEvent,
             ProviderConfig providerConfig) {
         logger.debugv("Creating SecretResource for session: {0}, realm: {1}", session, realm.getName());
         this.realm = realm;
+        this.auth = auth;
         this.providerConfig = providerConfig;
         this.resolvedRealmPathPrefix = providerConfig.getKvPathPrefix().replace("%realm%", realm.getName());
         this.session = session;
@@ -240,10 +245,11 @@ abstract public class SecretsManagerResource {
     }
 
     /**
-     * Checks that requester is authorized to manage secrets.
-     * This method is implemented by concrete subclasses per Keycloak version (pre 26.3.x vs post 26.3.x).
+     * Managing secrets requires the manage-realm permission.
      */
-    protected abstract void authorizeRequest();
+    private void authorizeRequest() {
+        auth.realm().requireManageRealm();
+    }
 
     /**
      * Login to OpenBao/HashiCorp Vault.
@@ -343,7 +349,7 @@ abstract public class SecretsManagerResource {
         String[] parts = charset.split(",");
         StringBuilder sb = new StringBuilder();
         for (String part : parts) {
-            String trimmed = part.trim().toLowerCase();
+            String trimmed = part.trim().toLowerCase(Locale.ROOT);
             switch (trimmed) {
                 case "upper":
                     sb.append(SECRET_CHAR_CLASS_UPPER);

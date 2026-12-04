@@ -16,43 +16,38 @@ import org.keycloak.models.utils.KeycloakModelUtils;
 /**
  * Encrypts the cleartext keys of protected key providers through the model API.
  *
- * Each key component is written back with {@link RealmModel#updateComponent}, which calls the
- * protected factory's validateConfiguration (where encryption happens) and sends cluster invalidation.
- * Current stage: the factories do not encrypt yet, so a run rewrites the components unchanged.
+ * Each key component is written back with {@link RealmModel#updateComponent}. It calls the validateConfiguration
+ * of the protected factory, where the encryption happens, and sends a cluster invalidation.
  */
 public final class RealmKeysMigration {
 
-    private static final Logger logger = Logger.getLogger(RealmKeysMigration.class);
+    private static Logger logger = Logger.getLogger(RealmKeysMigration.class);
 
     /**
-     * Experiment knob, not a product option: name of a realm whose migration fails after
-     * its first component has been updated.
+     * For testing failure handling only, not a supported option. Names a realm whose migration fails after its
+     * first component has been updated.
      */
     static final String FAIL_REALM_ENV = "KC_SECRETS_PROVIDER_MIGRATION_FAIL_REALM";
 
     private RealmKeysMigration() {
     }
 
-    /** Protected key components of the realm with their protection state. */
     public static List<Map<String, Object>> status(RealmModel realm) {
         return protectedComponents(realm).stream().map(c -> {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", c.getId());
             entry.put("name", c.getName());
             entry.put("providerId", c.getProviderId());
-            entry.put("encrypted", ProtectedKeyFields.isEncrypted(c));
+            entry.put("encrypted", ProtectedField.of(c).isEncrypted(c));
             return entry;
         }).toList();
     }
 
-    /**
-     * Rewrites every protected component of the realm that still holds cleartext, in the caller's
-     * transaction. Returns the names of the rewritten components.
-     */
+    /** Runs in the caller's transaction. Returns the names of the updated components. */
     public static List<String> encryptRealm(KeycloakSession session, RealmModel realm) {
         List<String> updated = new ArrayList<>();
         for (ComponentModel component : protectedComponents(realm)) {
-            if (ProtectedKeyFields.isEncrypted(component)) {
+            if (ProtectedField.of(component).isEncrypted(component)) {
                 continue;
             }
             realm.updateComponent(component);
@@ -65,8 +60,8 @@ public final class RealmKeysMigration {
     }
 
     /**
-     * Runs {@link #encryptRealm} for every realm, each in its own transaction. A failing realm is
-     * reported and the run continues with the next one.
+     * Each realm is encrypted in its own transaction. A failing realm is reported in the result and the run
+     * continues with the next one.
      */
     public static Map<String, Object> encryptAllRealms(KeycloakSession session) {
         KeycloakSessionFactory factory = session.getKeycloakSessionFactory();
@@ -109,7 +104,7 @@ public final class RealmKeysMigration {
 
     private static List<ComponentModel> protectedComponents(RealmModel realm) {
         return realm.getComponentsStream(realm.getId(), KeyProvider.class.getName())
-                .filter(ProtectedKeyFields::isProtectedType)
+                .filter(c -> ProtectedField.of(c) != null)
                 .toList();
     }
 }

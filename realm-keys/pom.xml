@@ -17,13 +17,6 @@
     OpenBao or HashiCorp Vault Transit.</description>
 
   <properties>
-    <!-- JVM args required by the Keycloak test framework (see test-framework/docs/GETTING_STARTED.md). -->
-    <testframework.surefire.args>
-      -XX:+ExitOnOutOfMemoryError
-      -XX:+HeapDumpOnOutOfMemoryError
-      -Djava.util.logging.manager=org.jboss.logmanager.LogManager
-      -Djava.util.concurrent.ForkJoinPool.common.threadFactory=io.quarkus.bootstrap.forkjoin.QuarkusForkJoinWorkerThreadFactory
-    </testframework.surefire.args>
     <!-- Package of the shaded common module (OpenBao client) inside this jar -->
     <shade.relocation.package>io.github.nordix.keycloak.services.keys.shaded.baoclient</shade.relocation.package>
   </properties>
@@ -53,28 +46,6 @@
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
-
-    <!-- Keycloak test framework. -->
-    <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-core</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-junit5-config</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-remote</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-db-postgres</artifactId>
-      <scope>test</scope>
-    </dependency>
   </dependencies>
 
   <build>
@@ -84,10 +55,15 @@
         <artifactId>maven-shade-plugin</artifactId>
       </plugin>
       <plugin>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <configuration>
-          <argLine>${testframework.surefire.args}</argLine>
-        </configuration>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-checkstyle-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

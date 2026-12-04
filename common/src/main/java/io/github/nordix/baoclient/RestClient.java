@@ -23,6 +23,7 @@ import java.security.KeyStore;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -194,7 +195,8 @@ public class RestClient {
     private static BodyHandler<JsonNode> jsonBodyHandler() {
         return responseInfo -> {
             int statusCode = responseInfo.statusCode();
-            String contentType = responseInfo.headers().firstValue("Content-Type").orElse("<none>").toLowerCase();
+            String contentType = responseInfo.headers().firstValue("Content-Type").orElse("<none>")
+                    .toLowerCase(Locale.ROOT);
 
             return BodySubscribers.mapping(
                     BodySubscribers.ofString(StandardCharsets.UTF_8),

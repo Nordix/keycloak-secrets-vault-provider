@@ -159,8 +159,10 @@ data:
     # Enable kv1 secrets engine.
     bao secrets enable --path=secret/ kv
 
-    # Enable Transit secrets engine (realm key and OTP secret encryption).
+    # Enable Transit secrets engines: "transit" for realm keys, "transit-otp" for OTP secrets.
+    # Separate mounts let the integration tests count the Transit calls of each jar with OpenBao metrics.
     bao secrets enable transit
+    bao secrets enable -path=transit-otp transit
 
     # Configure policies.
     bao policy write keycloak/reader - <<EOF
@@ -173,23 +175,23 @@ data:
       capabilities = ["create", "read", "update", "delete", "list"]
     }
     EOF
-    # Realm keys jar: encrypt and decrypt private keys and secrets with Transit keys "realm-keys-<realm id>"
-    # (transit-key template realm-keys-%realm-id%). "create" is needed because encrypt creates a missing key.
+    # Transit keys of the realm keys jar and the OTP jar (default transit-key names). The operator creates them;
+    # the Keycloak policies only allow encrypt and decrypt with these keys.
+    bao write -f transit/keys/keycloak-realm-keys
+    bao write -f transit-otp/keys/keycloak-otp
     bao policy write keycloak/realm-keys - <<EOF
-    path "transit/encrypt/realm-keys-*" {
-      capabilities = ["create", "update"]
+    path "transit/encrypt/keycloak-realm-keys" {
+      capabilities = ["update"]
     }
-    path "transit/decrypt/realm-keys-*" {
+    path "transit/decrypt/keycloak-realm-keys" {
       capabilities = ["update"]
     }
     EOF
-    # OTP jar: wrap and unwrap seeds with Transit keys "otp-<realm id>" (transit-key template otp-%realm-id%).
-    # "create" is needed because encrypt creates a missing key.
     bao policy write keycloak/otp - <<EOF
-    path "transit/encrypt/otp-*" {
-      capabilities = ["create", "update"]
+    path "transit-otp/encrypt/keycloak-otp" {
+      capabilities = ["update"]
     }
-    path "transit/decrypt/otp-*" {
+    path "transit-otp/decrypt/keycloak-otp" {
       capabilities = ["update"]
     }
     EOF

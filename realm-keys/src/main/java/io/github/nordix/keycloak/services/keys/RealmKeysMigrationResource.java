@@ -57,7 +57,6 @@ public class RealmKeysMigrationResource {
         return result;
     }
 
-    /** Encrypts the cleartext keys of all realms, one transaction per realm. Master realm admins only. */
     @POST
     @Path("encrypt-all")
     @Produces(MediaType.APPLICATION_JSON)

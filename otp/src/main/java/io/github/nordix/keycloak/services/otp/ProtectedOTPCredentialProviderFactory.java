@@ -4,9 +4,7 @@ import org.keycloak.credential.OTPCredentialProviderFactory;
 import org.keycloak.models.KeycloakSession;
 
 /**
- * Replaces the built-in "keycloak-otp" credential provider factory (same provider ID).
- *
- * Stores OTP secrets encrypted, see {@link ProtectedOTPCredentialProvider} and {@link OtpSecretProtection}.
+ * Replaces the built-in "keycloak-otp" credential provider factory, which has the same provider ID.
  */
 public class ProtectedOTPCredentialProviderFactory extends OTPCredentialProviderFactory {
 
@@ -17,7 +15,6 @@ public class ProtectedOTPCredentialProviderFactory extends OTPCredentialProvider
 
     @Override
     public int order() {
-        // Not required (a factory outside org.keycloak wins a tie), set for explicitness.
         return 1;
     }
 }

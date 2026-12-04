@@ -35,8 +35,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 /**
- * Token reuse and re-login of {@link AuthenticatedBaoClient} against a stub OpenBao: Kubernetes login returns
- * tokens tok-1, tok-2, ...; reading secret/x returns the token that was sent, or 403 for a revoked token.
+ * Tests against a stub OpenBao. The stub issues tokens tok-1, tok-2 and so on at Kubernetes login. Reading
+ * secret/x returns the token that was sent, or HTTP 403 if the token is revoked.
  */
 class AuthenticatedBaoClientTest {
 
@@ -196,8 +196,6 @@ class AuthenticatedBaoClientTest {
         Assertions.assertFalse(description.contains("static-token"), description);
         Assertions.assertTrue(description.contains("auth-method=token"), description);
     }
-
-    // ---- helpers ----
 
     private AuthenticatedBaoClient kubernetesClient() {
         Map<String, String> options = baseOptions();

@@ -9,9 +9,6 @@ import org.keycloak.services.resources.admin.ext.AdminRealmResourceProvider;
 import org.keycloak.services.resources.admin.ext.AdminRealmResourceProviderFactory;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 
-/**
- * Registers {@link RealmKeysMigrationResource} under /admin/realms/{realm}/secrets-provider-realm-keys.
- */
 public class RealmKeysMigrationProviderFactory implements AdminRealmResourceProviderFactory {
 
     public static final String ID = "secrets-provider-realm-keys";

@@ -21,6 +21,8 @@
     <module>realm-keys</module>
     <!-- OTP credential provider with secrets protected by OpenBao / HashiCorp Vault Transit -->
     <module>otp</module>
+    <!-- Integration tests for all provider jars in the kind test environment (not published) -->
+    <module>testing</module>
   </modules>
 
   <properties>
@@ -62,13 +64,6 @@
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>
         <version>${version.junit.jupiter}</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
-      <dependency>
-        <groupId>org.keycloak.testframework</groupId>
-        <artifactId>keycloak-test-framework-bom</artifactId>
-        <version>${version.keycloak}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>

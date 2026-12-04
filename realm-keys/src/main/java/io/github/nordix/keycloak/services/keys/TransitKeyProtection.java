@@ -3,37 +3,34 @@ package io.github.nordix.keycloak.services.keys;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
-import org.keycloak.models.RealmModel;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 
 /**
- * Encrypts and decrypts realm key material with Transit, shared by all protected factories.
+ * Encrypts and decrypts realm key material with Transit for all protected key providers.
  *
- * Transit associated data is the constant "keycloak-realm-key:v1" (decision Q13 revised): it separates realm key
- * ciphertext from other purposes (e.g. OTP) but does not bind it to a realm or kid, so realm import with new IDs
- * keeps working. Realm isolation comes from the Transit key name. Decrypted keys are cached in this class only
- * (decision: lazy KeyWrapper, plaintext not stored in ComponentModel notes).
+ * The Transit associated data is the constant "keycloak-realm-key:v1". It separates realm key ciphertext from
+ * ciphertext of other purposes, such as OTP secrets. It does not bind the ciphertext to a realm or kid, so realm
+ * import with new IDs keeps working. Decrypted keys are cached only in this class, never in ComponentModel notes, and
+ * the cache never expires.
  *
- * Options (provider-level form like the vault jar), e.g. {@code --spi-keys--secrets-provider--address}:
- * connection and auth options of {@link AuthenticatedBaoClient} (address, ca-certificate-file, timeouts,
- * auth-method, service-account-file, role, token), transit-mount (default transit), transit-key (template,
- * %realm% / %realm-id%, decision Q8).
- *
- * PoC limitations: cache never expires (refresh policy Q6/Q7 not implemented), no batching.
+ * Options use the same provider-level form as the vault module, for example
+ * {@code --spi-keys--secrets-provider--address}. They are the connection and authentication options of
+ * {@link AuthenticatedBaoClient}, transit-mount (default "transit") and transit-key (default "keycloak-realm-keys").
+ * The operator creates the Transit key; Keycloak only encrypts and decrypts with it.
  */
 public final class TransitKeyProtection {
 
-    private static final Logger logger = Logger.getLogger(TransitKeyProtection.class);
+    private static Logger logger = Logger.getLogger(TransitKeyProtection.class);
 
-    /** Component config field storing the resolved Transit key name used for the ciphertext. */
-    public static final String TRANSIT_KEY_FIELD = "secretsProviderTransitKey";
+    /** Scope of the options in the keys SPI. No key provider has this ID. */
+    public static final String CONFIG_PROVIDER = "secrets-provider";
+
+    private static final String OPTION_PREFIX = "--spi-keys--" + CONFIG_PROVIDER + "--";
 
     private static final byte[] AAD = "keycloak-realm-key:v1".getBytes(StandardCharsets.UTF_8);
 
@@ -41,30 +38,16 @@ public final class TransitKeyProtection {
 
     private final AuthenticatedBaoClient client;
     private final String mount;
-    private final String keyNameTemplate;
+    private final String keyName;
     private final Map<String, Object> cache = new ConcurrentHashMap<>();
 
-    /** Transit call statistics, read by tests. */
-    public final Stats encryptStats = new Stats();
-    public final Stats decryptStats = new Stats();
-
-    TransitKeyProtection(AuthenticatedBaoClient client, String mount, String keyNameTemplate) {
+    TransitKeyProtection(AuthenticatedBaoClient client, String mount, String keyName) {
         this.client = client;
         this.mount = mount;
-        this.keyNameTemplate = keyNameTemplate;
+        this.keyName = keyName;
     }
 
-    /** Pseudo provider ID of the option scope: {@code --spi-keys--secrets-provider--<option>}, like the vault jar. */
-    public static final String CONFIG_PROVIDER = "secrets-provider";
-
-    private static final String OPTION_PREFIX = "--spi-keys--" + CONFIG_PROVIDER + "--";
-
-    /** Number of OpenBao logins (test support). */
-    public long logins() {
-        return client.logins();
-    }
-
-    /** Instance configured from {@code Config.scope("keys", "secrets-provider")}; created on first use (factory postInit order is not guaranteed). */
+    /** Created on first use because the postInit order of the factories is not guaranteed. */
     public static TransitKeyProtection get() {
         TransitKeyProtection result = instance;
         if (result == null) {
@@ -82,85 +65,30 @@ public final class TransitKeyProtection {
     private static TransitKeyProtection fromConfig(Config.Scope scope) {
         AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(scope::get, OPTION_PREFIX);
         String mount = scope.get("transit-mount", "transit");
-        String template = scope.get("transit-key", "keycloak-realm-keys");
-        logger.infof("Realm key protection: %s mount=%s transitKey=%s", client.describe(), mount, template);
-        return new TransitKeyProtection(client, mount, template);
+        String keyName = scope.get("transit-key", "keycloak-realm-keys");
+        logger.infof("Realm key protection: %s mount=%s transitKey=%s", client.describe(), mount, keyName);
+        return new TransitKeyProtection(client, mount, keyName);
     }
 
-    /** Transit key name for new ciphertext of the realm. */
-    public String keyNameFor(RealmModel realm) {
-        return keyNameTemplate.replace("%realm-id%", realm.getId()).replace("%realm%", realm.getName());
+    /** Transit key for new ciphertext. Existing ciphertext is decrypted with the key name stored next to it. */
+    public String keyName() {
+        return keyName;
     }
 
-    /** Encrypts key material of a key with the given kid in the realm. */
-    public String encrypt(String transitKey, String realmId, String kid, String plaintext) {
-        return encryptStats.time(() -> client.call(c -> c.transitEncrypt(mount, transitKey,
-                plaintext.getBytes(StandardCharsets.UTF_8), associatedData(realmId, kid))));
+    public String encrypt(String transitKey, String plaintext) {
+        return client.call(c -> c.transitEncrypt(mount, transitKey, plaintext.getBytes(StandardCharsets.UTF_8),
+                AAD.clone()));
     }
 
     /**
-     * Decrypts and decodes key material, cached by Transit key + associated data + ciphertext.
-     * The cache survives realm cache invalidation, which drops Keycloak's own decoded keys.
+     * The decoded value is cached by Transit key and ciphertext, so every caller of a ciphertext must use the same
+     * decoder. The cache survives realm cache invalidation, which drops the keys decoded by Keycloak.
      */
     @SuppressWarnings("unchecked")
-    public <T> T decrypt(String transitKey, String realmId, String kid, String ciphertext, Function<String, T> decoder) {
-        String cacheKey = transitKey + "|" + realmId + "|" + kid + "|" + ciphertext;
-        return (T) cache.computeIfAbsent(cacheKey,
-                k -> decoder.apply(decryptUncached(transitKey, realmId, kid, ciphertext)));
-    }
-
-    /** Decrypts without the cache. */
-    public String decryptUncached(String transitKey, String realmId, String kid, String ciphertext) {
-        byte[] plaintext = decryptStats.time(
-                () -> client.call(c -> c.transitDecrypt(mount, transitKey, ciphertext, associatedData(realmId, kid))));
-        return new String(plaintext, StandardCharsets.UTF_8);
-    }
-
-    /** Test support: drop all cached plaintext keys. */
-    public void clearCache() {
-        cache.clear();
-    }
-
-    /**
-     * Transit associated data: a constant per purpose (decision Q13 revised 2026-12-01). Not bound to realm ID or
-     * kid, so ciphertext survives realm import with new IDs; realmId and kid are kept in the signature for callers.
-     */
-    static byte[] associatedData(String realmId, String kid) {
-        return AAD.clone();
-    }
-
-    /** Count and total duration of calls, including failed ones. */
-    public static class Stats {
-        private final AtomicLong count = new AtomicLong();
-        private final AtomicLong nanos = new AtomicLong();
-
-        <T> T time(Supplier<T> call) {
-            long start = System.nanoTime();
-            try {
-                return call.get();
-            } finally {
-                count.incrementAndGet();
-                nanos.addAndGet(System.nanoTime() - start);
-            }
-        }
-
-        public long count() {
-            return count.get();
-        }
-
-        public double averageMillis() {
-            long c = count.get();
-            return c == 0 ? 0 : nanos.get() / 1e6 / c;
-        }
-
-        public void reset() {
-            count.set(0);
-            nanos.set(0);
-        }
-
-        @Override
-        public String toString() {
-            return String.format("count=%d avg=%.2fms", count(), averageMillis());
-        }
+    public <T> T decrypt(String transitKey, String ciphertext, Function<String, T> decoder) {
+        return (T) cache.computeIfAbsent(transitKey + "|" + ciphertext, k -> {
+            byte[] plaintext = client.call(c -> c.transitDecrypt(mount, transitKey, ciphertext, AAD.clone()));
+            return decoder.apply(new String(plaintext, StandardCharsets.UTF_8));
+        });
     }
 }

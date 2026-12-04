@@ -130,9 +130,8 @@ public class BaoClient {
     }
 
     /**
-     * Lease duration of the token from the last login, in seconds.
-     *
-     * @return The lease duration, 0 for a token without expiry, -1 if this client has not logged in.
+     * Lease of the token from the last login, in seconds. It is 0 for a token without expiry and -1 before the
+     * first login.
      */
     public long getTokenLeaseSeconds() {
         return tokenLeaseSeconds;
@@ -159,7 +158,6 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public BaoClient write(String path, Map<String, String> data) {
-        // Serialized with Jackson so that quotes, backslashes and control characters in values are escaped.
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + path,
                 "POST",
@@ -280,8 +278,8 @@ public class BaoClient {
     }
 
     /**
-     * Lists secret keys under a given path in KVv2 store. Same semantics as {@link #kv1ListKeys}: direct
-     * children only (sub-paths are returned with a trailing "/"), empty list if the path does not exist.
+     * Lists secret keys under a given path in KVv2 store. Like {@link #kv1ListKeys}, it returns only direct
+     * children, sub-paths end with "/", and a path that does not exist gives an empty list.
      *
      * @param kvMountPath      The mount path of the KV store.
      * @param secretPathPrefix The prefix path under which to list keys (e.g.
@@ -296,13 +294,13 @@ public class BaoClient {
         String listPath = "v1/" + kvMountPath + "/metadata/"
                 + (secretPathPrefix.isEmpty() ? "" : secretPathPrefix + "/");
 
-        // LIST (not SCAN): supported by both OpenBao and HashiCorp Vault, needs only the "list" capability.
+        // LIST rather than SCAN, because LIST works with both OpenBao and HashiCorp Vault and needs only the
+        // "list" capability.
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 listPath,
                 "LIST");
 
         if (response.statusCode() == 404) {
-            // If the path does not exist, return an empty list.
             logger.debugv("No keys found at path: {0}. Returning empty list.", listPath);
             return List.of();
         }
@@ -387,12 +385,9 @@ public class BaoClient {
     /**
      * Encrypts data with a Transit key. The key is created on first use if the token's policy allows it.
      *
-     * @param transitMountPath The mount path of the Transit engine (e.g. "transit").
-     * @param keyName          The name of the Transit key.
-     * @param plaintext        The data to encrypt.
-     * @param associatedData   Associated data (AAD) bound to the ciphertext; the same value is required to
-     *                         decrypt. Requires an AEAD key type such as aes256-gcm96.
-     * @return The ciphertext, e.g. "vault:v1:...".
+     * @param associatedData Bound to the ciphertext. The same value is required to decrypt. Requires an AEAD key
+     *                       type such as aes256-gcm96.
+     * @return Ciphertext in the form "vault:v1:...".
      * @throws BaoClientException if the operation fails.
      */
     public String transitEncrypt(String transitMountPath, String keyName, byte[] plaintext, byte[] associatedData) {
@@ -418,15 +413,10 @@ public class BaoClient {
     }
 
     /**
-     * Decrypts Transit ciphertext.
+     * Decrypts ciphertext from {@link #transitEncrypt}.
      *
-     * @param transitMountPath The mount path of the Transit engine (e.g. "transit").
-     * @param keyName          The name of the Transit key.
-     * @param ciphertext       The ciphertext returned by {@link #transitEncrypt}.
-     * @param associatedData   The associated data given at encryption.
-     * @return The plaintext.
-     * @throws BaoClientException if the operation fails, including when the associated data does not match
-     *                            (HTTP 400 "message authentication failed").
+     * @throws BaoClientException if the operation fails. Associated data that does not match the value given at
+     *                            encryption gives HTTP 400 "message authentication failed".
      */
     public byte[] transitDecrypt(String transitMountPath, String keyName, String ciphertext, byte[] associatedData) {
         Map<String, Object> body = new HashMap<>();
@@ -442,7 +432,7 @@ public class BaoClient {
             throw new BaoClientException("Failed to decrypt with Transit key '" + keyName + "': HTTP "
                     + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
         }
-        // Empty plaintext is valid (returned as ""), a missing field is not.
+        // Empty plaintext is returned as "" and is valid. A missing field is an error.
         JsonNode plaintext = response.body().path("data").path("plaintext");
         if (!plaintext.isTextual()) {
             throw new BaoClientException("Transit decrypt with key '" + keyName + "' returned no plaintext: HTTP "

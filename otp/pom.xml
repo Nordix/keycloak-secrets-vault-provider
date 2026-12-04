@@ -16,13 +16,6 @@
   <description>OTP credential provider whose secrets are protected by OpenBao or HashiCorp Vault Transit.</description>
 
   <properties>
-    <!-- JVM args required by the Keycloak test framework (see test-framework/docs/GETTING_STARTED.md). -->
-    <testframework.surefire.args>
-      -XX:+ExitOnOutOfMemoryError
-      -XX:+HeapDumpOnOutOfMemoryError
-      -Djava.util.logging.manager=org.jboss.logmanager.LogManager
-      -Djava.util.concurrent.ForkJoinPool.common.threadFactory=io.quarkus.bootstrap.forkjoin.QuarkusForkJoinWorkerThreadFactory
-    </testframework.surefire.args>
     <!-- Package of the shaded common module (OpenBao client) inside this jar -->
     <shade.relocation.package>io.github.nordix.keycloak.services.otp.shaded.baoclient</shade.relocation.package>
   </properties>
@@ -48,21 +41,20 @@
       <artifactId>jackson-databind</artifactId>
     </dependency>
 
-    <!-- Keycloak test framework. -->
+    <!-- Unit tests -->
     <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-core</artifactId>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-api</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-junit5-config</artifactId>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>org.keycloak.testframework</groupId>
-      <artifactId>keycloak-test-framework-remote</artifactId>
-      <scope>test</scope>
+      <groupId>org.jboss.logmanager</groupId>
+      <artifactId>jboss-logmanager</artifactId>
     </dependency>
   </dependencies>
 
@@ -75,8 +67,22 @@
       <plugin>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <argLine>${testframework.surefire.args}</argLine>
+          <systemPropertyVariables>
+            <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+            <logging.configuration>file:///${maven.multiModuleProjectDirectory}/testing/configs/logging.properties</logging.configuration>
+          </systemPropertyVariables>
         </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-checkstyle-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

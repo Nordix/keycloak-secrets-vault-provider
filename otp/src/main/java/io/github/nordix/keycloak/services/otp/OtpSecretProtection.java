@@ -17,39 +17,33 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
-import org.keycloak.models.RealmModel;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 
 /**
- * Encrypts OTP secrets with keys derived from a shared seed that is wrapped by Transit (decision Q14).
+ * Encrypts OTP secrets with keys derived from a random 32-byte seed that is wrapped by Transit.
  *
- * <ul>
- * <li>Seed: 32 random bytes, wrapped once by Transit encrypt. Each node keeps its current seed in memory
- * (Q15) and makes a new one after {@code seed-max-uses} credentials (Q18). Losing the current seed is
- * harmless: every stored value carries its own wrapped seed.</li>
- * <li>Per credential: key = HKDF-SHA256(seed, random 16-byte salt, info "keycloak-otp:v1") (Q19), then
- * AES-256-GCM with a random 12-byte nonce and associated data "keycloak-otp:v1" (Q16: constant, not bound to
- * realm, user or credential IDs, so realm import with new IDs keeps working).</li>
- * <li>Decrypt: unwrapped seeds are cached by wrapped value (Q17), so one Transit decrypt serves every credential
- * sharing the seed on this node.</li>
- * </ul>
+ * Each node keeps a current seed in memory and makes a new one after {@code seed-max-uses}
+ * encryptions. Losing the current seed is harmless, because every stored value carries its own wrapped seed.
+ * The key of each value is HKDF-SHA256 of the seed with a random 16-byte salt and info "keycloak-otp:v1".
+ * The secret is encrypted with AES-256-GCM, a random 12-byte nonce and associated data "keycloak-otp:v1".
+ * The associated data is not bound to realm, user or credential IDs, so realm import with new IDs keeps working.
+ * Unwrapped seeds are cached without expiry, so one Transit decrypt serves every value that shares the seed.
  *
- * Stored value (inside the OTP secretData "value" field), '|' separated:
- * {@code secrets-provider-otp:v1|<transit key>|<wrapped seed>|<salt b64url>|<nonce + ciphertext b64url>}.
+ * The "value" field of the OTP secretData is stored as
+ * {@code secrets-provider-otp:v1|<transit key>|<wrapped seed>|<salt>|<nonce + ciphertext>},
+ * where salt and nonce + ciphertext are unpadded base64url.
  *
- * Options (provider-level form like the vault jar), e.g. {@code --spi-credential--secrets-provider--address}:
- * connection and auth options of {@link AuthenticatedBaoClient} (address, ca-certificate-file, timeouts,
- * auth-method, service-account-file, role, token), transit-mount (default transit), transit-key (template with
- * %realm% / %realm-id%, default keycloak-otp), seed-max-uses (default 1000), seed-cache-size (default 10000).
- *
- * PoC limitations: seed cache entries never expire (refresh policy Q6/Q7/Q17 not implemented).
+ * Options are given as {@code --spi-credential--secrets-provider--<option>}: the connection and authentication
+ * options of {@link AuthenticatedBaoClient}, {@code transit-mount} (default transit), {@code transit-key}
+ * (default keycloak-otp, created by the operator), {@code seed-max-uses} (default 1000) and
+ * {@code seed-cache-size} (default 10000).
  */
 public final class OtpSecretProtection {
 
-    private static final Logger logger = Logger.getLogger(OtpSecretProtection.class);
+    private static Logger logger = Logger.getLogger(OtpSecretProtection.class);
 
-    /** Prefix of an encrypted value; anything else is a cleartext secret (stock format). */
+    /** Values without this prefix are cleartext secrets in the built-in Keycloak format. */
     public static final String PREFIX = "secrets-provider-otp:v1|";
 
     private static final String SEPARATOR = "|";
@@ -67,24 +61,22 @@ public final class OtpSecretProtection {
 
     private final AuthenticatedBaoClient client;
     private final String mount;
-    private final String keyNameTemplate;
+    private final String keyName;
     private final int seedMaxUses;
     private final SecureRandom random = new SecureRandom();
 
-    /** Current seed per Transit key name, used for new encryptions on this node. */
     private final Map<String, CurrentSeed> currentSeeds = new LinkedHashMap<>();
 
-    /** Unwrapped seeds by Transit key + wrapped seed, least recently used evicted first. */
     private final Map<String, byte[]> seedCache;
 
-    /** Transit call counts, read by tests. */
+    /** Read by tests. */
     public final AtomicLong transitEncrypts = new AtomicLong();
     public final AtomicLong transitDecrypts = new AtomicLong();
 
-    OtpSecretProtection(AuthenticatedBaoClient client, String mount, String keyNameTemplate, int seedMaxUses, int seedCacheSize) {
+    OtpSecretProtection(AuthenticatedBaoClient client, String mount, String keyName, int seedMaxUses, int seedCacheSize) {
         this.client = client;
         this.mount = mount;
-        this.keyNameTemplate = keyNameTemplate;
+        this.keyName = keyName;
         this.seedMaxUses = seedMaxUses;
         this.seedCache = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
             @Override
@@ -94,10 +86,9 @@ public final class OtpSecretProtection {
         });
     }
 
-    /** Pseudo provider ID of the option scope: {@code --spi-credential--secrets-provider--<option>}, like the vault jar. */
+    /** Not a registered provider ID. It only names the option scope, matching the options of the vault provider. */
     public static final String CONFIG_PROVIDER = "secrets-provider";
 
-    /** Instance configured from {@code Config.scope("credential", "secrets-provider")}; created on first use. */
     public static OtpSecretProtection get() {
         OtpSecretProtection result = instance;
         if (result == null) {
@@ -116,26 +107,20 @@ public final class OtpSecretProtection {
         AuthenticatedBaoClient client = AuthenticatedBaoClient.fromOptions(scope::get,
                 "--spi-credential--" + CONFIG_PROVIDER + "--");
         String mount = scope.get("transit-mount", "transit");
-        String template = scope.get("transit-key", "keycloak-otp");
+        String keyName = scope.get("transit-key", "keycloak-otp");
         int seedMaxUses = scope.getInt("seed-max-uses", 1000);
         int seedCacheSize = scope.getInt("seed-cache-size", 10000);
         logger.infof("OTP secret protection: %s mount=%s transitKey=%s seedMaxUses=%d seedCacheSize=%d",
-                client.describe(), mount, template, seedMaxUses, seedCacheSize);
-        return new OtpSecretProtection(client, mount, template, seedMaxUses, seedCacheSize);
+                client.describe(), mount, keyName, seedMaxUses, seedCacheSize);
+        return new OtpSecretProtection(client, mount, keyName, seedMaxUses, seedCacheSize);
     }
 
     public static boolean isEncrypted(String value) {
         return value != null && value.startsWith(PREFIX);
     }
 
-    /** Transit key name for new values of the realm. */
-    public String keyNameFor(RealmModel realm) {
-        return keyNameTemplate.replace("%realm-id%", realm.getId()).replace("%realm%", realm.getName());
-    }
-
-    /** Encrypts a cleartext OTP secret value. Fails if a new seed is needed and Transit fails. */
-    public String encrypt(RealmModel realm, String value) {
-        String transitKey = keyNameFor(realm);
+    public String encrypt(String value) {
+        String transitKey = keyName;
         CurrentSeed seed = acquireSeed(transitKey);
         byte[] salt = randomBytes(SALT_LENGTH);
         byte[] nonce = randomBytes(NONCE_LENGTH);
@@ -146,7 +131,6 @@ public final class OtpSecretProtection {
         return PREFIX + String.join(SEPARATOR, transitKey, seed.wrapped, B64.encodeToString(salt), B64.encodeToString(nonceAndCiphertext));
     }
 
-    /** Decrypts a value produced by {@link #encrypt}. */
     public String decrypt(String value) {
         if (!isEncrypted(value)) {
             throw new IllegalArgumentException("Not an encrypted OTP secret");
@@ -168,7 +152,6 @@ public final class OtpSecretProtection {
         return new String(aesGcm(Cipher.DECRYPT_MODE, key, nonce, ciphertext), StandardCharsets.UTF_8);
     }
 
-    /** Current seed of the Transit key; a new one (one Transit encrypt) when absent or used up. */
     private synchronized CurrentSeed acquireSeed(String transitKey) {
         CurrentSeed current = currentSeeds.get(transitKey);
         if (current == null || current.uses >= seedMaxUses) {
@@ -184,7 +167,7 @@ public final class OtpSecretProtection {
         return current;
     }
 
-    /** Seed from the cache, or one Transit decrypt. Not called under a lock, so a slow Transit blocks only this login. */
+    /** Not synchronized, so a slow Transit decrypt blocks only the login that needs it. */
     private byte[] unwrapSeed(String transitKey, String wrapped) {
         String cacheKey = cacheKey(transitKey, wrapped);
         byte[] seed = seedCache.get(cacheKey);
@@ -223,17 +206,16 @@ public final class OtpSecretProtection {
         return bytes;
     }
 
-    /** Test support: drop unwrapped seeds, so the next decrypt calls Transit. */
+    /** For tests. */
     public void clearSeedCache() {
         seedCache.clear();
     }
 
-    /** Test support: start a new seed on the next encrypt. */
+    /** For tests. */
     public synchronized void forgetCurrentSeeds() {
         currentSeeds.clear();
     }
 
-    /** Seed used for new encryptions and the number of values encrypted with it on this node. */
     private static final class CurrentSeed {
         final byte[] seed;
         final String wrapped;

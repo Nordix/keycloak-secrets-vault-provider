@@ -21,24 +21,17 @@ import org.keycloak.models.utils.TimeBasedOTP;
 import org.keycloak.util.JsonSerialization;
 
 /**
- * OTP credential provider returned for "keycloak-otp", storing the secret encrypted by {@link OtpSecretProtection}.
+ * Stores the OTP secret encrypted by {@link OtpSecretProtection}.
  *
  * Extends the built-in class because Keycloak casts the provider to {@link OTPCredentialProvider}
- * (OTPFormAuthenticator, ValidateOTP, ResetOTP, UpdateTotp).
- *
- * <ul>
- * <li>{@link #createCredential} (enrollment, admin create user, realm import): encrypts a cleartext secret. A value
- * that is already encrypted (import of an export) is stored unchanged.</li>
- * <li>{@link #isValid} (browser and direct grant login, HOTP enrollment check): decrypts in memory only. The HOTP
- * counter update writes the stored (encrypted) value back.</li>
- * <li>Cleartext values written before the provider was installed are still read (dual-read).</li>
- * </ul>
- *
- * The stored secretData stays the stock JSON {"value": ...}, which other code parses without using the secret.
+ * in OTPFormAuthenticator, ValidateOTP, ResetOTP and UpdateTotp.
+ * An already encrypted value, as in an import of an export, is stored unchanged.
+ * Cleartext values written before the provider was installed are still read.
+ * The secretData stays the built-in JSON {"value": ...}, which other code parses without using the secret.
  */
 public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
 
-    private static final Logger logger = Logger.getLogger(ProtectedOTPCredentialProvider.class);
+    private static Logger logger = Logger.getLogger(ProtectedOTPCredentialProvider.class);
 
     public ProtectedOTPCredentialProvider(KeycloakSession session) {
         super(session);
@@ -50,13 +43,13 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
         if (OtpSecretProtection.isEncrypted(value)) {
             logger.debugf("Storing already encrypted OTP secret of user %s unchanged", user.getUsername());
         } else {
-            // Replaces the stored form only; the model's parsed OTPSecretData keeps the cleartext for the caller.
-            credentialModel.setSecretData(toJson(new OTPSecretData(OtpSecretProtection.get().encrypt(realm, value))));
+            // The parsed OTPSecretData of the model keeps the cleartext for the caller.
+            credentialModel.setSecretData(toJson(new OTPSecretData(OtpSecretProtection.get().encrypt(value))));
         }
         return super.createCredential(realm, user, credentialModel);
     }
 
-    /** Same as {@link OTPCredentialProvider#isValid} except that the secret is decrypted first. */
+    /** Copy of {@link OTPCredentialProvider#isValid} that decrypts the secret first. */
     @Override
     public boolean isValid(RealmModel realm, UserModel user, CredentialInput credentialInput) {
         if (!(credentialInput instanceof UserCredentialModel)) {
@@ -85,7 +78,7 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
             if (counter < 0) {
                 return false;
             }
-            // otpCredentialModel holds the stored secretData (encrypted), so only the counter changes.
+            // otpCredentialModel holds the encrypted secretData, so the update writes it back unchanged.
             otpCredentialModel.updateCounter(counter);
             user.credentialManager().updateStoredCredential(otpCredentialModel);
             return true;
@@ -104,11 +97,11 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
         return false;
     }
 
-    /** Secret bytes as the stock code decodes them (UTF-8 or BASE32), after decrypting an encrypted value. */
+    /** Decodes the secret as UTF-8 or BASE32 like the built-in code. */
     private static byte[] decodedSecret(CredentialModel stored, OTPCredentialModel otpCredentialModel) {
         String value = otpCredentialModel.getOTPSecretData().getValue();
         if (!OtpSecretProtection.isEncrypted(value)) {
-            return otpCredentialModel.getDecodedSecret(); // cleartext: stock behavior
+            return otpCredentialModel.getDecodedSecret();
         }
         CredentialModel decrypted = new CredentialModel();
         decrypted.setCredentialData(stored.getCredentialData());

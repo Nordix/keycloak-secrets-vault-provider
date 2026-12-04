@@ -17,7 +17,6 @@ final class Hkdf {
     private Hkdf() {
     }
 
-    /** Extract-then-expand: derives {@code length} bytes from input keying material, salt and info. */
     static byte[] deriveKey(byte[] ikm, byte[] salt, byte[] info, int length) {
         return expand(extract(salt, ikm), info, length);
     }

@@ -9,9 +9,9 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
 
 /**
- * Registers the Liquibase changelog that migrates existing realm keys on upgrade.
- * Provides no JPA entities; Keycloak runs the changelog at startup in its own
- * changelog table (DATABASECHANGELOG_ + first 10 chars of the factory ID).
+ * Registers the Liquibase changelog that migrates existing realm keys on upgrade. It provides no JPA entities.
+ * Keycloak runs the changelog at startup and tracks it in a separate table, named DATABASECHANGELOG_ followed by
+ * the first 10 characters of the factory ID.
  */
 public class RealmKeysJpaEntityProviderFactory implements JpaEntityProviderFactory {
 

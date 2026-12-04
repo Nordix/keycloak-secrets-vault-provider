@@ -66,14 +66,15 @@ spec:
             - "/bin/bash"
             - "-c"
             - |
-              # Copy every built provider jar (presence of the jar = opt-in). common is shaded into each provider jar.
-              shopt -s nullglob
-              for jar in /host/*/target/keycloak-secrets-provider-*.jar; do
-                [[ $jar == /host/common/* ]] || cp -v "$jar" /opt/keycloak/providers/
+              # Copy all provider jars. The container fails if one is missing: build first with ./mvnw package.
+              set -e
+              for module in vault realm-keys otp; do
+                cp -v /host/$module/target/keycloak-secrets-provider-$module-*.jar /opt/keycloak/providers/
               done
               cp /host/testing/configs/custom-cache-ispn.xml /opt/keycloak/conf/custom-cache-ispn.xml
               # For capturing traffic with Wireshark, TLS to OpenBao can be disabled by
               # changing all "nnn--address" parameters from https://openbao:18200 to http://openbao:8200
+              # OTP seed-max-uses is small so that the integration tests see a new seed after two credentials.
               /opt/keycloak/bin/kc.sh start \
                 --spi-vault--provider=secrets-provider \
                 --spi-vault--secrets-provider--address=https://openbao:18200 \
@@ -93,11 +94,11 @@ spec:
                 --spi-keys--secrets-provider--address=https://openbao:18200 \
                 --spi-keys--secrets-provider--ca-certificate-file=/host/testing/certs/ca.pem \
                 --spi-keys--secrets-provider--role=keycloak-realm-keys \
-                --spi-keys--secrets-provider--transit-key="realm-keys-%realm-id%" \
                 --spi-credential--secrets-provider--address=https://openbao:18200 \
                 --spi-credential--secrets-provider--ca-certificate-file=/host/testing/certs/ca.pem \
                 --spi-credential--secrets-provider--role=keycloak-otp \
-                --spi-credential--secrets-provider--transit-key="otp-%realm-id%" \
+                --spi-credential--secrets-provider--transit-mount=transit-otp \
+                --spi-credential--secrets-provider--seed-max-uses=2 \
                 --cache-config-file=custom-cache-ispn.xml \
                 --log-level=INFO,io.github.nordix:debug
           env:

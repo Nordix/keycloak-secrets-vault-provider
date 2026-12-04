@@ -22,26 +22,21 @@ import org.jboss.logging.Logger;
 
 /**
  * Calls OpenBao with a login token that is reused across calls.
- *
- * <ul>
- * <li>Kubernetes auth: logs in on first use, reading the service account token file at every login (the kubelet
- * rotates projected tokens). Logs in again when 3/4 of the token lease has passed, and once more when a call fails
- * with HTTP 403 (token revoked or expired early), then retries that call once.</li>
- * <li>Token auth (development and testing only): a static token, never renewed.</li>
- * </ul>
- *
- * Each login creates a new {@link BaoClient}, so calls running on other threads keep using their own client
- * and token until they finish.
- *
- * Options, read with the given lookup function (the same names as the vault jar options):
- * address (required), ca-certificate-file, connect-timeout-seconds (3), request-timeout-seconds (10),
- * auth-method (kubernetes | token, default kubernetes), service-account-file
- * (default /var/run/secrets/kubernetes.io/serviceaccount/token), role (required for kubernetes),
- * token (required for token).
+ * <p>
+ * With Kubernetes auth, the service account token file is read again at every login because the kubelet rotates
+ * projected tokens. The client logs in again when 3/4 of the token lease has passed. If a call fails with HTTP 403,
+ * the token may have been revoked or expired early, so the client logs in again and retries the call once.
+ * Token auth uses a static token that is never renewed and is meant for development and testing only.
+ * <p>
+ * Each login creates a new {@link BaoClient}, so calls running on other threads keep using their old client
+ * until they finish.
+ * <p>
+ * Option names and defaults are the same as for the vault provider. In addition, auth-method can be token,
+ * which takes the token from the token option.
  */
 public final class AuthenticatedBaoClient {
 
-    private static final Logger logger = Logger.getLogger(AuthenticatedBaoClient.class);
+    private static Logger logger = Logger.getLogger(AuthenticatedBaoClient.class);
 
     public static final String AUTH_KUBERNETES = "kubernetes";
     public static final String AUTH_TOKEN = "token";
@@ -70,11 +65,8 @@ public final class AuthenticatedBaoClient {
     }
 
     /**
-     * Creates a client from options.
-     *
-     * @param option       Option lookup by name, returning null for an unset option.
-     * @param optionPrefix Prefix of the command line options, used in error messages
-     *                     (e.g. "--spi-keys--secrets-provider--").
+     * @param option       Returns null for an unset option.
+     * @param optionPrefix Command line option prefix for error messages, such as "--spi-keys--secrets-provider--".
      * @throws IllegalArgumentException if an option is missing or invalid.
      */
     public static AuthenticatedBaoClient fromOptions(Function<String, String> option, String optionPrefix) {
@@ -135,8 +127,7 @@ public final class AuthenticatedBaoClient {
     }
 
     /**
-     * Runs an operation with an authenticated client. On HTTP 403 with Kubernetes auth, logs in again and retries
-     * the operation once.
+     * On HTTP 403 with Kubernetes auth, logs in again and retries the operation once.
      *
      * @throws BaoClientException if login or the operation fails.
      */
@@ -158,7 +149,7 @@ public final class AuthenticatedBaoClient {
         return description;
     }
 
-    /** Number of logins so far (test support). */
+    /** For tests. */
     public synchronized long logins() {
         return logins;
     }
@@ -197,7 +188,7 @@ public final class AuthenticatedBaoClient {
         }
         logins++;
         long lease = client.getTokenLeaseSeconds();
-        // Renew after 3/4 of the lease, measured from before the login request; never for tokens without expiry.
+        // Renew after 3/4 of the lease, counted from before the login request. Tokens without expiry are not renewed.
         Instant refreshAt = lease > 0 ? start.plusMillis(lease * 750) : null;
         logger.debugf("Logged in to OpenBao with role %s, token lease %d s", role, lease);
         return new Session(client, refreshAt);
@@ -219,7 +210,7 @@ public final class AuthenticatedBaoClient {
         return value == null || value.isBlank() ? defaultValue : value;
     }
 
-    /** Client with a token; refreshAt null means the token is not renewed. */
+    /** A null refreshAt means the token is not renewed. */
     private static final class Session {
         final BaoClient client;
         final Instant refreshAt;

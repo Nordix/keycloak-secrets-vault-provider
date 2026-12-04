@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.nordix</groupId>
+    <artifactId>keycloak-secrets-provider-parent</artifactId>
+    <version>2.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>keycloak-secrets-provider-testing</artifactId>
+
+  <name>Keycloak Secrets Provider - Integration Tests</name>
+  <description>Integration tests for all provider jars, run against the kind test environment
+    (Keycloak with all provider jars, OpenBao, PostgreSQL). Not published.</description>
+
+  <properties>
+    <!-- Repository root: kind is started from here (testing/configs/kind-cluster-config.yaml mounts it as /host) -->
+    <root.dir>${maven.multiModuleProjectDirectory}</root.dir>
+    <maven.install.skip>true</maven.install.skip>
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
+
+  <dependencies>
+    <!-- Provider jars under test: built before this module and deployed to Keycloak in kind.
+         The vault jar is also used for constants (SecretsManagerResource.SECRET_CHARS). -->
+    <dependency>
+      <groupId>io.github.nordix</groupId>
+      <artifactId>keycloak-secrets-provider-vault</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.nordix</groupId>
+      <artifactId>keycloak-secrets-provider-realm-keys</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.nordix</groupId>
+      <artifactId>keycloak-secrets-provider-otp</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <!-- OpenBao and REST clients used by the tests -->
+    <dependency>
+      <groupId>io.github.nordix</groupId>
+      <artifactId>keycloak-secrets-provider-common</artifactId>
+      <scope>test</scope>
+    </dependency>
+
+    <!-- OTP code generation (HmacOTP, TimeBasedOTP, Base32) -->
+    <dependency>
+      <groupId>org.keycloak</groupId>
+      <artifactId>keycloak-server-spi</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.keycloak</groupId>
+      <artifactId>keycloak-server-spi-private</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Admin REST API representations (RealmRepresentation, UserRepresentation, ...) -->
+    <dependency>
+      <groupId>org.keycloak</groupId>
+      <artifactId>keycloak-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jboss.logging</groupId>
+      <artifactId>jboss-logging</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jboss.logmanager</groupId>
+      <artifactId>jboss-logmanager</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>fi.protonode</groupId>
+      <artifactId>certy</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-api</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- @ParameterizedTest, e.g. the node pairs of cluster tests -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-params</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- No main code: do not create an empty jar -->
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <skipIfEmpty>true</skipIfEmpty>
+        </configuration>
+      </plugin>
+      <!-- No unit tests in this module -->
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <skip>true</skip>
+        </configuration>
+      </plugin>
+      <!-- Integration tests (*IT). Tests use paths relative to the repository root (testing/...). -->
+      <plugin>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <workingDirectory>${root.dir}</workingDirectory>
+          <systemPropertyVariables>
+            <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+            <logging.configuration>file:///${root.dir}/testing/configs/logging.properties</logging.configuration>
+          </systemPropertyVariables>
+        </configuration>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <!-- Create the kind test environment before the integration tests and delete it after them,
+         when given -DmanageTestEnv=true (see CONTRIBUTING.md). -->
+    <profile>
+      <id>manage-test-environment</id>
+      <activation>
+        <property>
+          <name>manageTestEnv</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>create-kind-cluster</id>
+                <phase>pre-integration-test</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>kind</executable>
+                  <workingDirectory>${root.dir}</workingDirectory>
+                  <arguments>
+                    <argument>create</argument>
+                    <argument>cluster</argument>
+                    <argument>--name</argument>
+                    <argument>secrets-provider</argument>
+                    <argument>--config</argument>
+                    <argument>${root.dir}/testing/configs/kind-cluster-config.yaml</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>generate-certificates</id>
+                <phase>pre-integration-test</phase>
+                <goals>
+                  <goal>java</goal>
+                </goals>
+                <configuration>
+                  <mainClass>io.github.nordix.environment.GenerateCertificates</mainClass>
+                  <classpathScope>test</classpathScope>
+                  <arguments>
+                    <argument>${root.dir}/testing/certs</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>deploy-keycloak-and-openbao</id>
+                <phase>pre-integration-test</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>kubectl</executable>
+                  <arguments>
+                    <argument>apply</argument>
+                    <argument>-f</argument>
+                    <argument>${root.dir}/testing/manifests</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>delete-kind-cluster</id>
+                <phase>post-integration-test</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>kind</executable>
+                  <arguments>
+                    <argument>delete</argument>
+                    <argument>cluster</argument>
+                    <argument>--name</argument>
+                    <argument>secrets-provider</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

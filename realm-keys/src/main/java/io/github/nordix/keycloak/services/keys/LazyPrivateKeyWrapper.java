@@ -6,16 +6,14 @@ import java.util.function.Supplier;
 import org.keycloak.crypto.KeyWrapper;
 
 /**
- * KeyWrapper whose private key is resolved on use (Transit decrypt through {@link TransitKeyProtection} cache).
- *
- * Public key, certificate and kid are available without decryption, so JWKS, token verification and the
- * admin keys listing do not call Transit. Only signing / decryption calls {@link #getPrivateKey()}.
+ * KeyWrapper that decrypts the private key when it is used. The public key, certificate and kid are set directly,
+ * so JWKS, token verification and the admin keys listing do not call Transit.
  */
 public class LazyPrivateKeyWrapper extends KeyWrapper {
 
     private final Supplier<Key> privateKeySupplier;
 
-    /** Copies all metadata from {@code source}, whose private key must be unset. */
+    /** {@code source} provides the metadata and must not contain the private key. */
     public LazyPrivateKeyWrapper(KeyWrapper source, Supplier<Key> privateKeySupplier) {
         this.privateKeySupplier = privateKeySupplier;
         setProviderId(source.getProviderId());
@@ -37,7 +35,7 @@ public class LazyPrivateKeyWrapper extends KeyWrapper {
         return privateKeySupplier.get();
     }
 
-    /** KeyWrapper.cloneKey copies the private key field directly; resolve it so the clone can sign. */
+    /** KeyWrapper.cloneKey copies the private key field directly, so the clone needs the decrypted key. */
     @Override
     public KeyWrapper cloneKey() {
         KeyWrapper clone = super.cloneKey();
