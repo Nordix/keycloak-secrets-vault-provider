@@ -36,7 +36,7 @@ final class ProtectedKeyField {
             "eddsa-generated", EDDSA_PRIVATE_KEY,
             "ecdh-generated", ECDH_PRIVATE_KEY);
 
-    /** Name of the Transit key that encrypted the value, resolved from the key name template at encryption time. */
+    /** Name of the Transit key that encrypted the value. See {@link RealmKeyProtection#decrypt} for its use. */
     static final String TRANSIT_KEY_FIELD = "secretsProviderTransitKey";
 
     private static final String CIPHERTEXT_PREFIX = "vault:v";
@@ -69,10 +69,9 @@ final class ProtectedKeyField {
     /** Throws if Transit fails, so that the component is never saved with the cleartext value. */
     void encrypt(ComponentModel model) {
         RealmKeyProtection protection = RealmKeyProtection.get();
-        String transitKey = protection.keyName();
         try {
-            model.put(name, protection.encrypt(transitKey, model.get(name)));
-            model.put(TRANSIT_KEY_FIELD, transitKey);
+            model.put(name, protection.encrypt(model.get(name)));
+            model.put(TRANSIT_KEY_FIELD, protection.keyName());
         } catch (RuntimeException e) {
             throw new ComponentValidationException("Failed to encrypt key material: " + e.getMessage(), e);
         }
@@ -83,9 +82,10 @@ final class ProtectedKeyField {
      * {@link RealmKeyProtection#decrypt}.
      */
     <T> Supplier<T> decryptor(ComponentModel model, Function<String, T> decoder) {
-        String transitKey = model.get(TRANSIT_KEY_FIELD);
+        String storedKeyName = model.get(TRANSIT_KEY_FIELD);
         String ciphertext = model.get(name);
-        return () -> RealmKeyProtection.get().decrypt(transitKey, ciphertext, decoder);
+        String owner = "Key component " + model.getId() + " of realm " + model.getParentId();
+        return () -> RealmKeyProtection.get().decrypt(ciphertext, storedKeyName, owner, decoder);
     }
 
     /** The parent factories generate a new key when the field is missing. */

@@ -101,6 +101,17 @@ class OtpSecretProtectionTest {
         Assertions.assertEquals("secret-2", protection.decrypt(second.get(5, TimeUnit.SECONDS)));
     }
 
+    @Test
+    void storedKeyNameIsNotFollowed() {
+        OtpSecretProtection protection = new OtpSecretProtection(client, "transit", "k", 1, 100);
+        String value = protection.encrypt("secret");
+        String[] parts = value.split("\\|");
+        parts[1] = "../../sys/health";
+        protection.clearSeedCache();
+
+        Assertions.assertEquals("secret", protection.decrypt(String.join("|", parts)));
+    }
+
     private static String wrappedSeed(String value) {
         return value.split("\\|")[2];
     }

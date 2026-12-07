@@ -14,10 +14,12 @@ import static io.github.nordix.environment.TestEnvironment.KEYCLOAK_1_URL;
 import static io.github.nordix.environment.TestEnvironment.OPENBAO_METRICS_URL;
 import static io.github.nordix.environment.TestEnvironment.OTP_TRANSIT_CALLS;
 import static io.github.nordix.environment.TestEnvironment.keycloakUrl;
+import static io.github.nordix.keycloak.services.otp.OtpSupport.PREFIX;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.TOTP_DATA;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.createUser;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.login;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.otpCredential;
+import static io.github.nordix.keycloak.services.otp.OtpSupport.storedValue;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.totpCode;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.wrappedSeed;
 
@@ -91,6 +93,24 @@ class OtpSeedIT {
 
         // The other node has not seen the seed and decrypts it once.
         Assertions.assertEquals(200, login(keycloakUrl(reader), realm, "user2", totpCode("secret-of-u2-123456")));
+        Assertions.assertEquals(1, metrics.counterIncrement(OTP_TRANSIT_CALLS));
+    }
+
+    @Test
+    void storedTransitKeyNameIsNotUsedForDecryption() throws Exception {
+        // A user admin can create a credential whose value names any Transit key.
+        fillCurrentSeed(keycloak0);
+        createUser(realm, keycloak0, "dave", otpCredential("dave-otp-secret-12345", TOTP_DATA));
+        String[] parts = storedValue(realm, "dave").substring(PREFIX.length()).split("\\|");
+        parts[0] = "../../sys/health";
+        String crafted = PREFIX + String.join("|", parts);
+
+        createUser(realm, keycloak0, "dave2", otpCredential(crafted, TOTP_DATA));
+        Assertions.assertEquals(crafted, storedValue(realm, "dave2"));
+
+        // keycloak-1 has not seen the new seed, so it decrypts it with the configured key.
+        Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
+        Assertions.assertEquals(200, login(KEYCLOAK_1_URL, realm, "dave2", totpCode("dave-otp-secret-12345")));
         Assertions.assertEquals(1, metrics.counterIncrement(OTP_TRANSIT_CALLS));
     }
 

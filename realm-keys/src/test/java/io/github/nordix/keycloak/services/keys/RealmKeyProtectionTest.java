@@ -110,8 +110,14 @@ class RealmKeyProtectionTest {
         Assertions.assertEquals(2, decrypts.get("fail-once").get());
     }
 
+    @Test
+    void storedKeyNameIsNotFollowed() {
+        Assertions.assertEquals("plain-x", protection.decrypt("x", "../../sys/health", "test", plaintext -> plaintext));
+        Assertions.assertEquals(1, decrypts.get("x").get());
+    }
+
     private String decrypt(String ciphertext) {
-        return protection.decrypt("k", ciphertext, plaintext -> plaintext);
+        return protection.decrypt(ciphertext, "k", "test", plaintext -> plaintext);
     }
 
     private void decrypt(HttpExchange exchange) throws IOException {

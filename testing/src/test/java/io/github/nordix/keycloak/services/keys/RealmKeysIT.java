@@ -285,6 +285,31 @@ class RealmKeysIT {
     }
 
     @Test
+    void storedTransitKeyNameIsNotUsedForDecryption() throws Exception {
+        // A realm admin can create a component with any config, including the Transit key name.
+        Map<String, String> original = storedConfig(addTestKey(keycloak0));
+        MultivaluedHashMap<String, String> config = new MultivaluedHashMap<>();
+        config.putSingle("priority", "300");
+        config.putSingle("privateKey", original.get("privateKey"));
+        config.putSingle("certificate", original.get("certificate"));
+        config.putSingle(TRANSIT_KEY_FIELD, "../../sys/health");
+        ComponentRepresentation key = new ComponentRepresentation();
+        key.setName("crafted-transit-key-name");
+        key.setProviderId("rsa-generated");
+        key.setProviderType("org.keycloak.keys.KeyProvider");
+        key.setParentId(realm.id());
+        key.setConfig(config);
+        String componentId = realm.addComponent(keycloak0, key);
+        Assertions.assertEquals("../../sys/health", storedConfig(componentId).get(TRANSIT_KEY_FIELD));
+
+        String kid = activeKid();
+        Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
+        verifySignature(clientCredentialsToken(KEYCLOAK_0_URL), kid, publicKey(kid));
+        verifySignature(clientCredentialsToken(KEYCLOAK_1_URL), kid, publicKey(kid));
+        Assertions.assertEquals(2, metrics.counterIncrement(REALM_KEYS_TRANSIT_CALLS), "one decrypt per node");
+    }
+
+    @Test
     void ciphertextIsBoundToPurposeButNotToRealm() {
         Map<String, String> stored = storedConfig(componentIdByName("rsa-generated"));
         BaoClient openBao = openBao();

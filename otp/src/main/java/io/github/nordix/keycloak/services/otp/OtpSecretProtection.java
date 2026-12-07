@@ -33,7 +33,7 @@ import io.github.nordix.baoclient.InvalidOptionException;
  *
  * The "value" field of the OTP secretData is stored as
  * {@code secrets-provider-otp:v1|<transit key>|<wrapped seed>|<salt>|<nonce + ciphertext>},
- * where salt and nonce + ciphertext are unpadded base64url.
+ * where salt and nonce + ciphertext are unpadded base64url. The transit key name is recorded for information only.
  *
  * Options are given as {@code --spi-credential--secrets-provider--<option>}: the connection and authentication
  * options of {@link AuthenticatedBaoClient}, {@code transit-mount} (default transit), {@code transit-key}
@@ -66,7 +66,7 @@ public final class OtpSecretProtection {
     private final int seedMaxUses;
     private final SecureRandom random = new SecureRandom();
 
-    private final Map<String, CurrentSeed> currentSeeds = new LinkedHashMap<>();
+    private CurrentSeed currentSeed;
 
     private final Map<String, byte[]> seedCache;
 
@@ -126,15 +126,14 @@ public final class OtpSecretProtection {
     }
 
     public String encrypt(String value) {
-        String transitKey = keyName;
-        CurrentSeed seed = acquireSeed(transitKey);
+        CurrentSeed seed = acquireSeed();
         byte[] salt = randomBytes(SALT_LENGTH);
         byte[] nonce = randomBytes(NONCE_LENGTH);
         byte[] ciphertext = aesGcm(Cipher.ENCRYPT_MODE, Hkdf.deriveKey(seed.seed, salt, AAD, KEY_LENGTH), nonce,
                 value.getBytes(StandardCharsets.UTF_8));
         byte[] nonceAndCiphertext = ByteBuffer.allocate(nonce.length + ciphertext.length)
                 .put(nonce).put(ciphertext).array();
-        return PREFIX + String.join(SEPARATOR, transitKey, seed.wrapped, B64.encodeToString(salt), B64.encodeToString(nonceAndCiphertext));
+        return PREFIX + String.join(SEPARATOR, keyName, seed.wrapped, B64.encodeToString(salt), B64.encodeToString(nonceAndCiphertext));
     }
 
     public String decrypt(String value) {
@@ -145,7 +144,7 @@ public final class OtpSecretProtection {
         if (parts.length != 4) {
             throw new IllegalArgumentException("Malformed encrypted OTP secret");
         }
-        String transitKey = parts[0];
+        String storedKeyName = parts[0];
         String wrapped = parts[1];
         byte[] salt = B64D.decode(parts[2]);
         byte[] nonceAndCiphertext = B64D.decode(parts[3]);
@@ -154,7 +153,7 @@ public final class OtpSecretProtection {
         }
         byte[] nonce = Arrays.copyOfRange(nonceAndCiphertext, 0, NONCE_LENGTH);
         byte[] ciphertext = Arrays.copyOfRange(nonceAndCiphertext, NONCE_LENGTH, nonceAndCiphertext.length);
-        byte[] key = Hkdf.deriveKey(unwrapSeed(transitKey, wrapped), salt, AAD, KEY_LENGTH);
+        byte[] key = Hkdf.deriveKey(unwrapSeed(wrapped, storedKeyName), salt, AAD, KEY_LENGTH);
         return new String(aesGcm(Cipher.DECRYPT_MODE, key, nonce, ciphertext), StandardCharsets.UTF_8);
     }
 
@@ -163,44 +162,46 @@ public final class OtpSecretProtection {
      * that can still use the current seed. Callers that need a new seed at the same time each wrap their own; the
      * last one becomes the current seed.
      */
-    private CurrentSeed acquireSeed(String transitKey) {
+    private CurrentSeed acquireSeed() {
         synchronized (this) {
-            CurrentSeed current = currentSeeds.get(transitKey);
-            if (current != null && current.uses < seedMaxUses) {
-                current.uses++;
-                return current;
+            if (currentSeed != null && currentSeed.uses < seedMaxUses) {
+                currentSeed.uses++;
+                return currentSeed;
             }
         }
         byte[] seed = randomBytes(SEED_LENGTH);
         transitEncrypts.incrementAndGet();
-        String wrapped = client.call(c -> c.transitEncrypt(mount, transitKey, seed, AAD));
-        seedCache.put(cacheKey(transitKey, wrapped), seed);
+        String wrapped = client.call(c -> c.transitEncrypt(mount, keyName, seed, AAD));
+        seedCache.put(wrapped, seed);
         CurrentSeed fresh = new CurrentSeed(seed, wrapped);
         fresh.uses = 1;
         synchronized (this) {
-            currentSeeds.put(transitKey, fresh);
+            currentSeed = fresh;
         }
-        logger.debugf("New OTP seed for Transit key %s", transitKey);
+        logger.debug("New OTP seed");
         return fresh;
     }
 
-    /** Not synchronized, so a slow Transit decrypt blocks only the login that needs it. */
-    private byte[] unwrapSeed(String transitKey, String wrapped) {
-        String cacheKey = cacheKey(transitKey, wrapped);
-        byte[] seed = seedCache.get(cacheKey);
+    /**
+     * Not synchronized, so a slow Transit decrypt blocks only the login that needs it. Decrypts with the configured
+     * Transit key; the stored key name is only compared.
+     */
+    private byte[] unwrapSeed(String wrapped, String storedKeyName) {
+        byte[] seed = seedCache.get(wrapped);
         if (seed == null) {
+            if (!keyName.equals(storedKeyName)) {
+                // The stored name is set by admins and imports, so it is not logged.
+                logger.warnf("OTP secret records a different Transit key, but is decrypted with the configured key '%s'",
+                        keyName);
+            }
             transitDecrypts.incrementAndGet();
-            seed = client.call(c -> c.transitDecrypt(mount, transitKey, wrapped, AAD));
+            seed = client.call(c -> c.transitDecrypt(mount, keyName, wrapped, AAD));
             if (seed.length != SEED_LENGTH) {
                 throw new IllegalStateException("Unexpected OTP seed length " + seed.length);
             }
-            seedCache.put(cacheKey, seed);
+            seedCache.put(wrapped, seed);
         }
         return seed;
-    }
-
-    private static String cacheKey(String transitKey, String wrapped) {
-        return transitKey + SEPARATOR + wrapped;
     }
 
     private static byte[] aesGcm(int mode, byte[] key, byte[] nonce, byte[] input) {
@@ -230,7 +231,7 @@ public final class OtpSecretProtection {
 
     /** For tests. */
     public synchronized void forgetCurrentSeeds() {
-        currentSeeds.clear();
+        currentSeed = null;
     }
 
     private static final class CurrentSeed {

@@ -78,36 +78,41 @@ public final class RealmKeyProtection {
         return new RealmKeyProtection(client, mount, keyName);
     }
 
-    /** Transit key for new ciphertext. Existing ciphertext is decrypted with the key name stored next to it. */
     public String keyName() {
         return keyName;
     }
 
-    public String encrypt(String transitKey, String plaintext) {
-        return client.call(c -> c.transitEncrypt(mount, transitKey, plaintext.getBytes(StandardCharsets.UTF_8),
+    public String encrypt(String plaintext) {
+        return client.call(c -> c.transitEncrypt(mount, keyName, plaintext.getBytes(StandardCharsets.UTF_8),
                 AAD.clone()));
     }
 
     /**
-     * The decoded value is cached by Transit key and ciphertext, so every caller of a ciphertext must use the same
-     * decoder. The cache survives realm cache invalidation, which drops the keys decoded by Keycloak.
-     * Concurrent callers of the same ciphertext share one Transit call. No lock is held during the call, so a slow
-     * OpenBao delays only the callers of that ciphertext. A failed decrypt is not cached.
+     * Decrypts with the configured Transit key; the stored key name is only compared.
+     * <p>
+     * The decoded value is cached by ciphertext, so every caller of a ciphertext must use the same decoder. The cache
+     * survives realm cache invalidation, which drops the keys decoded by Keycloak. Concurrent callers of the same
+     * ciphertext share one Transit call. No lock is held during the call, so a slow OpenBao delays only the callers
+     * of that ciphertext. A failed decrypt is not cached.
      */
     @SuppressWarnings("unchecked")
-    public <T> T decrypt(String transitKey, String ciphertext, Function<String, T> decoder) {
-        String cacheKey = transitKey + "|" + ciphertext;
-        CompletableFuture<Object> future = cache.get(cacheKey);
+    public <T> T decrypt(String ciphertext, String storedKeyName, String owner, Function<String, T> decoder) {
+        CompletableFuture<Object> future = cache.get(ciphertext);
         if (future == null) {
             CompletableFuture<Object> created = new CompletableFuture<>();
-            future = cache.putIfAbsent(cacheKey, created);
+            future = cache.putIfAbsent(ciphertext, created);
             if (future == null) {
                 future = created;
+                if (!keyName.equals(storedKeyName)) {
+                    // The stored name is set by admins and imports, so it is not logged.
+                    logger.warnf("%s records a different Transit key, but is decrypted with the configured key '%s'",
+                            owner, keyName);
+                }
                 try {
-                    byte[] plaintext = client.call(c -> c.transitDecrypt(mount, transitKey, ciphertext, AAD.clone()));
+                    byte[] plaintext = client.call(c -> c.transitDecrypt(mount, keyName, ciphertext, AAD.clone()));
                     created.complete(decoder.apply(new String(plaintext, StandardCharsets.UTF_8)));
                 } catch (RuntimeException | Error e) {
-                    cache.remove(cacheKey, created);
+                    cache.remove(ciphertext, created);
                     created.completeExceptionally(e);
                     throw e;
                 }
