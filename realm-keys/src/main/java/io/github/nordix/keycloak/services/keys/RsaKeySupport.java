@@ -1,13 +1,11 @@
 package io.github.nordix.keycloak.services.keys;
 
 import java.security.KeyPair;
-import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Locale;
 
-import org.keycloak.common.util.KeyUtils;
 import org.keycloak.common.util.PemUtils;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.crypto.KeyUse;
@@ -34,13 +32,16 @@ final class RsaKeySupport {
     private RsaKeySupport() {
     }
 
-    /** The public key comes from the certificate. The private key is decrypted when it is used. */
+    /**
+     * The public key comes from the certificate and, unlike in the built-in provider, is not derived from the private
+     * key, which is decrypted only when it is used. A mismatched pair is not detected, so tokens fail validation.
+     */
     static KeyWrapper loadEncryptedKey(ComponentModel model, KeyWrapperFactory factory) {
         X509Certificate certificate = PemUtils.decodeCertificate(model.get(Attributes.CERTIFICATE_KEY));
         PublicKey publicKey = certificate.getPublicKey();
         KeyUse keyUse = KeyUse.valueOf(model.get(Attributes.KEY_USE, KeyUse.SIG.name()).toUpperCase(Locale.ROOT));
         KeyWrapper metadata = factory.create(new KeyPair(publicKey, null), certificate, keyUse);
-        return new LazyPrivateKeyWrapper(metadata, FIELD.decryptor(model, pem -> decodeMatching(pem, publicKey)));
+        return new LazyPrivateKeyWrapper(metadata, FIELD.decryptor(model, PemUtils::decodePrivateKey));
     }
 
     /**
@@ -63,13 +64,5 @@ final class RsaKeySupport {
                 .checkBoolean(Attributes.ACTIVE_PROPERTY, false)
                 .checkList(Attributes.KEY_SIZE_PROPERTY.get(), false);
         return true;
-    }
-
-    private static PrivateKey decodeMatching(String pem, PublicKey expected) {
-        PrivateKey privateKey = PemUtils.decodePrivateKey(pem);
-        if (!KeyUtils.extractPublicKey(privateKey).equals(expected)) {
-            throw new IllegalStateException("Decrypted private key does not match the certificate");
-        }
-        return privateKey;
     }
 }

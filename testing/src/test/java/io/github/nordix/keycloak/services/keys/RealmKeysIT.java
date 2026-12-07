@@ -30,9 +30,12 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.Signature;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.HashMap;
@@ -80,6 +83,7 @@ class RealmKeysIT {
 
     private static final String CIPHERTEXT_PREFIX = "vault:v1:";
     private static final String TRANSIT_KEY_FIELD = "secretsProviderTransitKey";
+    private static final String REALM_KEYS_TRANSIT_KEY = "keycloak-realm-keys";
     private static final String SECRET_SIZE_FIELD = "secretsProviderSecretSize";
     private static final byte[] ASSOCIATED_DATA = "keycloak-realm-key:v1".getBytes(StandardCharsets.UTF_8);
 
@@ -402,10 +406,13 @@ class RealmKeysIT {
 
     @ParameterizedTest
     @EnumSource(KeyType.class)
-    void sizeOrCurveChangeGeneratesNewEncryptedKey(KeyType type) {
+    void sizeOrCurveChangeGeneratesNewEncryptedKey(KeyType type) throws Exception {
         String componentId = addKey(keycloak0, type, Map.of());
         String kidBefore = kidOf(componentId);
         Map<String, String> before = storedConfig(componentId);
+        if (!type.isSecretKey()) {
+            assertPrivateKeyMatchesPublishedKey(type, componentId);
+        }
         Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
 
         updateComponent(keycloak0, componentId, type.regenerateField, type.regenerateValue);
@@ -418,6 +425,9 @@ class RealmKeysIT {
             Assertions.assertEquals(type.regenerateValue, after.get(SECRET_SIZE_FIELD));
         }
         Assertions.assertEquals(1, metrics.counterIncrement(REALM_KEYS_TRANSIT_CALLS), "one encrypt");
+        if (!type.isSecretKey()) {
+            assertPrivateKeyMatchesPublishedKey(type, componentId);
+        }
     }
 
     @ParameterizedTest
@@ -631,6 +641,59 @@ class RealmKeysIT {
 
     private static String kidOf(String componentId) {
         return keyOf(componentId).get("kid").asText();
+    }
+
+    /**
+     * The providers do not check the decrypted private key against the published public key, so a stored pair that
+     * does not match would only show up as tokens that fail validation. rsa-generated is covered by the token
+     * signature checks instead.
+     */
+    private static void assertPrivateKeyMatchesPublishedKey(KeyType type, String componentId) throws Exception {
+        Map<String, String> stored = storedConfig(componentId);
+        String plaintext = new String(openBao().transitDecrypt("transit", REALM_KEYS_TRANSIT_KEY,
+                stored.get(type.sensitiveField), ASSOCIATED_DATA), StandardCharsets.UTF_8);
+        PublicKey publicKey = publicKey(kidOf(componentId));
+        byte[] der = Base64.getMimeDecoder().decode(plaintext);
+        if (publicKey.getAlgorithm().equals("RSA")) {
+            der = pkcs1ToPkcs8(der);
+        }
+        PrivateKey privateKey = KeyFactory.getInstance(publicKey.getAlgorithm())
+                .generatePrivate(new PKCS8EncodedKeySpec(der));
+        String algorithm = switch (publicKey.getAlgorithm()) {
+            case "RSA" -> "SHA256withRSA";
+            case "EC" -> "SHA256withECDSA";
+            default -> publicKey.getAlgorithm();
+        };
+        byte[] data = componentId.getBytes(StandardCharsets.UTF_8);
+        Signature signer = Signature.getInstance(algorithm);
+        signer.initSign(privateKey);
+        signer.update(data);
+        Signature verifier = Signature.getInstance(algorithm);
+        verifier.initVerify(publicKey);
+        verifier.update(data);
+        Assertions.assertTrue(verifier.verify(signer.sign()), type + ": private key does not match published key");
+    }
+
+    /** Keycloak stores RSA private keys as PKCS#1, which the JDK KeyFactory does not read. */
+    private static byte[] pkcs1ToPkcs8(byte[] pkcs1) {
+        byte[] versionAndAlgorithm = { 0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, (byte) 0x86, 0x48,
+                (byte) 0x86, (byte) 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00 };
+        byte[] octetString = derElement(0x04, pkcs1);
+        byte[] content = new byte[versionAndAlgorithm.length + octetString.length];
+        System.arraycopy(versionAndAlgorithm, 0, content, 0, versionAndAlgorithm.length);
+        System.arraycopy(octetString, 0, content, versionAndAlgorithm.length, octetString.length);
+        return derElement(0x30, content);
+    }
+
+    private static byte[] derElement(int tag, byte[] content) {
+        int length = content.length;
+        byte[] header = length < 0x80 ? new byte[] { (byte) tag, (byte) length }
+                : length < 0x100 ? new byte[] { (byte) tag, (byte) 0x81, (byte) length }
+                : new byte[] { (byte) tag, (byte) 0x82, (byte) (length >> 8), (byte) length };
+        byte[] element = new byte[header.length + length];
+        System.arraycopy(header, 0, element, 0, header.length);
+        System.arraycopy(content, 0, element, header.length, length);
+        return element;
     }
 
     private static PublicKey publicKey(String kid) throws Exception {

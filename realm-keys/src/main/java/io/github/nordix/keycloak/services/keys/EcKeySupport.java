@@ -5,8 +5,6 @@ import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.PrivateKey;
 import java.security.PublicKey;
-import java.security.SecureRandom;
-import java.security.Signature;
 import java.security.cert.X509Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
@@ -29,18 +27,14 @@ import org.keycloak.models.RealmModel;
  */
 final class EcKeySupport {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     enum Family {
-        EC("EC", "SHA256withECDSA"),
-        EDDSA("EdDSA", "EdDSA");
+        EC("EC"),
+        EDDSA("EdDSA");
 
         final String keyAlgorithm;
-        final String signatureAlgorithm;
 
-        Family(String keyAlgorithm, String signatureAlgorithm) {
+        Family(String keyAlgorithm) {
             this.keyAlgorithm = keyAlgorithm;
-            this.signatureAlgorithm = signatureAlgorithm;
         }
     }
 
@@ -54,9 +48,7 @@ final class EcKeySupport {
 
     /** {@code metadata} must not contain the private key, which is decrypted when the key is used. */
     static KeyWrapper lazy(ProtectedKeyField field, ComponentModel model, KeyWrapper metadata, Family family) {
-        PublicKey publicKey = (PublicKey) metadata.getPublicKey();
-        return new LazyPrivateKeyWrapper(metadata,
-                field.decryptor(model, base64 -> decodeMatching(base64, publicKey, family)));
+        return new LazyPrivateKeyWrapper(metadata, field.decryptor(model, base64 -> decodeDecrypted(base64, family)));
     }
 
     /**
@@ -97,7 +89,7 @@ final class EcKeySupport {
         }
         try {
             PrivateKey privateKey = field.isEncrypted(model)
-                    ? field.decryptor(model, base64 -> decodeMatching(base64, publicKey, family)).get()
+                    ? field.decryptor(model, base64 -> decodeDecrypted(base64, family)).get()
                     : decodePrivateKey(model.get(field.name()), family);
             X509Certificate certificate = CertificateUtils.generateV1SelfSignedCertificate(
                     new KeyPair(publicKey, privateKey), realm.getName());
@@ -112,26 +104,9 @@ final class EcKeySupport {
                 .generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(base64)));
     }
 
-    /**
-     * Checks with a test signature that the decrypted private key belongs to the stored public key.
-     * JCA has no portable way to derive an EC public key from the private key.
-     */
-    private static PrivateKey decodeMatching(String base64, PublicKey expected, Family family) {
+    private static PrivateKey decodeDecrypted(String base64, Family family) {
         try {
-            PrivateKey privateKey = decodePrivateKey(base64, family);
-            byte[] challenge = new byte[32];
-            RANDOM.nextBytes(challenge);
-            Signature signer = Signature.getInstance(family.signatureAlgorithm);
-            signer.initSign(privateKey);
-            signer.update(challenge);
-            byte[] signature = signer.sign();
-            Signature verifier = Signature.getInstance(family.signatureAlgorithm);
-            verifier.initVerify(expected);
-            verifier.update(challenge);
-            if (!verifier.verify(signature)) {
-                throw new IllegalStateException("Decrypted private key does not match the public key");
-            }
-            return privateKey;
+            return decodePrivateKey(base64, family);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Failed to decode decrypted private key: " + e.getMessage(), e);
         }
