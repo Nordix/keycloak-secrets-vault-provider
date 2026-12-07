@@ -36,6 +36,10 @@ final class EcKeySupport {
         Family(String keyAlgorithm) {
             this.keyAlgorithm = keyAlgorithm;
         }
+
+        KeyDecoder<PrivateKey> decoder() {
+            return this == EC ? KeyDecoder.EC : KeyDecoder.EDDSA;
+        }
     }
 
     private EcKeySupport() {
@@ -48,7 +52,7 @@ final class EcKeySupport {
 
     /** {@code metadata} must not contain the private key, which is decrypted when the key is used. */
     static KeyWrapper lazy(ProtectedKeyField field, ComponentModel model, KeyWrapper metadata, Family family) {
-        return new LazyPrivateKeyWrapper(metadata, field.decryptor(model, base64 -> decodeDecrypted(base64, family)));
+        return new LazyPrivateKeyWrapper(metadata, field.decryptor(model, family.decoder()));
     }
 
     /**
@@ -73,6 +77,8 @@ final class EcKeySupport {
         }
         if (!field.isEncrypted(model)) {
             field.encrypt(model);
+        } else {
+            field.decryptForValidation(model, family.decoder());
         }
     }
 
@@ -87,10 +93,17 @@ final class EcKeySupport {
                 || model.get(Attributes.CERTIFICATE_KEY) != null) {
             return;
         }
+        PrivateKey privateKey;
+        if (field.isEncrypted(model)) {
+            privateKey = field.decryptForValidation(model, family.decoder());
+        } else {
+            try {
+                privateKey = decodePrivateKey(model.get(field.name()), family);
+            } catch (GeneralSecurityException | RuntimeException e) {
+                throw new ComponentValidationException("Failed to decode private key: " + e.getMessage(), e);
+            }
+        }
         try {
-            PrivateKey privateKey = field.isEncrypted(model)
-                    ? field.decryptor(model, base64 -> decodeDecrypted(base64, family)).get()
-                    : decodePrivateKey(model.get(field.name()), family);
             X509Certificate certificate = CertificateUtils.generateV1SelfSignedCertificate(
                     new KeyPair(publicKey, privateKey), realm.getName());
             model.put(Attributes.CERTIFICATE_KEY, Base64.getEncoder().encodeToString(certificate.getEncoded()));
@@ -104,7 +117,7 @@ final class EcKeySupport {
                 .generatePrivate(new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(base64)));
     }
 
-    private static PrivateKey decodeDecrypted(String base64, Family family) {
+    static PrivateKey decodeDecrypted(String base64, Family family) {
         try {
             return decodePrivateKey(base64, family);
         } catch (GeneralSecurityException e) {

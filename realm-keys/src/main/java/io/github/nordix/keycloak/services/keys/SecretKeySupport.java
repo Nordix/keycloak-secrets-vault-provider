@@ -46,8 +46,7 @@ final class SecretKeySupport {
     /** Same KeyWrapper as AbstractGeneratedSecretKeyProvider.getKeysStream, but the secret is decrypted on use. */
     static KeyWrapper keyWrapper(ComponentModel model, KeyUse use, String type, String algorithm) {
         String kid = model.get(Attributes.KID_KEY);
-        // Cache the decoded bytes, not a SecretKey: the algorithm of the key can change without a new secret.
-        Supplier<byte[]> secret = FIELD.decryptor(model, Base64Url::decode);
+        Supplier<byte[]> secret = FIELD.decryptor(model, KeyDecoder.SECRET_BYTES);
         String javaAlgorithm = JavaAlgorithm.getJavaAlgorithm(algorithm);
 
         KeyWrapper key = new LazySecretKeyWrapper(() -> KeyUtils.loadSecretKey(secret.get(), javaAlgorithm));
@@ -79,6 +78,10 @@ final class SecretKeySupport {
         if (model.get(Attributes.SECRET_SIZE_KEY) == null && currentSize != defaultSize) {
             model.put(Attributes.SECRET_SIZE_KEY, currentSize);
         }
+        byte[] secret = FIELD.decryptForValidation(model, KeyDecoder.SECRET_BYTES);
+        if (secret.length != currentSize) {
+            throw new ComponentValidationException("Secret size does not match " + SIZE_FIELD);
+        }
         return true;
     }
 
@@ -97,11 +100,7 @@ final class SecretKeySupport {
             }
         }
         // The ciphertext was not written by this provider version, for example it was edited in the database.
-        try {
-            return FIELD.decryptor(model, Base64Url::decode).get().length;
-        } catch (RuntimeException e) {
-            throw new ComponentValidationException("Failed to decrypt secret: " + e.getMessage(), e);
-        }
+        return FIELD.decryptForValidation(model, KeyDecoder.SECRET_BYTES).length;
     }
 
     private static final class NotLoadedSecretKey implements SecretKey {

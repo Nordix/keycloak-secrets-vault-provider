@@ -420,10 +420,18 @@ class BaoClientTest {
     @Test
     void testTransitErrorStatus() throws Exception {
         try (StubServer stub = new StubServer(400, "{\"errors\":[\"cipher: message authentication failed\"]}")) {
-            BaoClient.BaoClientException ex = Assertions.assertThrows(BaoClient.BaoClientException.class,
+            BaoClient.BaoClientException ex = Assertions.assertThrows(BaoClient.CiphertextRejectedException.class,
                     () -> stub.client().transitDecrypt("transit", "k", "vault:v1:x", new byte[0]));
             Assertions.assertEquals(400, ex.getStatusCode());
             Assertions.assertTrue(ex.getMessage().contains("message authentication failed"), ex.getMessage());
+        }
+        for (int status : new int[] { 403, 500, 503 }) {
+            try (StubServer stub = new StubServer(status, "{\"errors\":[\"x\"]}")) {
+                BaoClient.BaoClientException ex = Assertions.assertThrows(BaoClient.BaoClientException.class,
+                        () -> stub.client().transitDecrypt("transit", "k", "vault:v1:x", new byte[0]));
+                Assertions.assertFalse(ex instanceof BaoClient.CiphertextRejectedException, "HTTP " + status);
+                Assertions.assertEquals(status, ex.getStatusCode());
+            }
         }
     }
 }

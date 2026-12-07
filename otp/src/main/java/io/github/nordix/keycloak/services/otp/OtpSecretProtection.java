@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -19,6 +20,7 @@ import org.jboss.logging.Logger;
 import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.BaoClient;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
@@ -136,20 +138,27 @@ public final class OtpSecretProtection {
         return PREFIX + String.join(SEPARATOR, keyName, seed.wrapped, B64.encodeToString(salt), B64.encodeToString(nonceAndCiphertext));
     }
 
+    /** @throws UnusableSecretException if the value is malformed or Transit or AES-GCM rejects it. */
     public String decrypt(String value) {
         if (!isEncrypted(value)) {
             throw new IllegalArgumentException("Not an encrypted OTP secret");
         }
         String[] parts = value.substring(PREFIX.length()).split("\\" + SEPARATOR, -1);
         if (parts.length != 4) {
-            throw new IllegalArgumentException("Malformed encrypted OTP secret");
+            throw new UnusableSecretException("Malformed encrypted OTP secret", null);
         }
         String storedKeyName = parts[0];
         String wrapped = parts[1];
-        byte[] salt = B64D.decode(parts[2]);
-        byte[] nonceAndCiphertext = B64D.decode(parts[3]);
+        byte[] salt;
+        byte[] nonceAndCiphertext;
+        try {
+            salt = B64D.decode(parts[2]);
+            nonceAndCiphertext = B64D.decode(parts[3]);
+        } catch (IllegalArgumentException e) {
+            throw new UnusableSecretException("Malformed encrypted OTP secret", e);
+        }
         if (nonceAndCiphertext.length <= NONCE_LENGTH) {
-            throw new IllegalArgumentException("Malformed encrypted OTP secret");
+            throw new UnusableSecretException("Malformed encrypted OTP secret", null);
         }
         byte[] nonce = Arrays.copyOfRange(nonceAndCiphertext, 0, NONCE_LENGTH);
         byte[] ciphertext = Arrays.copyOfRange(nonceAndCiphertext, NONCE_LENGTH, nonceAndCiphertext.length);
@@ -195,21 +204,28 @@ public final class OtpSecretProtection {
                         keyName);
             }
             transitDecrypts.incrementAndGet();
-            seed = client.call(c -> c.transitDecrypt(mount, keyName, wrapped, AAD));
+            try {
+                seed = client.call(c -> c.transitDecrypt(mount, keyName, wrapped, AAD));
+            } catch (BaoClient.CiphertextRejectedException e) {
+                throw new UnusableSecretException(e.getMessage(), e);
+            }
             if (seed.length != SEED_LENGTH) {
-                throw new IllegalStateException("Unexpected OTP seed length " + seed.length);
+                throw new UnusableSecretException("Unexpected OTP seed length " + seed.length, null);
             }
             seedCache.put(wrapped, seed);
         }
         return seed;
     }
 
+    /** In decrypt mode, a failed tag check means the value is unusable; other failures are environment errors. */
     private static byte[] aesGcm(int mode, byte[] key, byte[] nonce, byte[] input) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(TAG_BITS, nonce));
             cipher.updateAAD(AAD);
             return cipher.doFinal(input);
+        } catch (AEADBadTagException e) {
+            throw new UnusableSecretException("OTP secret decryption failed", e);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("OTP secret " + (mode == Cipher.ENCRYPT_MODE ? "encryption" : "decryption")
                     + " failed", e);
@@ -232,6 +248,15 @@ public final class OtpSecretProtection {
     /** For tests. */
     public synchronized void forgetCurrentSeeds() {
         currentSeed = null;
+    }
+
+    /** Transit or AES-GCM rejected an encrypted value. OpenBao outages are reported as other errors. */
+    public static final class UnusableSecretException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UnusableSecretException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     private static final class CurrentSeed {

@@ -52,6 +52,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.keycloak.common.util.Base64Url;
 import org.keycloak.common.util.MultivaluedHashMap;
 import org.keycloak.representations.idm.ComponentRepresentation;
 import org.keycloak.representations.idm.CredentialRepresentation;
@@ -303,14 +304,71 @@ class RealmKeysIT {
         key.setProviderType("org.keycloak.keys.KeyProvider");
         key.setParentId(realm.id());
         key.setConfig(config);
+        Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
         String componentId = realm.addComponent(keycloak0, key);
         Assertions.assertEquals("../../sys/health", storedConfig(componentId).get(TRANSIT_KEY_FIELD));
 
         String kid = activeKid();
-        Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
         verifySignature(clientCredentialsToken(KEYCLOAK_0_URL), kid, publicKey(kid));
         verifySignature(clientCredentialsToken(KEYCLOAK_1_URL), kid, publicKey(kid));
-        Assertions.assertEquals(2, metrics.counterIncrement(REALM_KEYS_TRANSIT_CALLS), "one decrypt per node");
+        Assertions.assertEquals(2, metrics.counterIncrement(REALM_KEYS_TRANSIT_CALLS),
+                "one decrypt when saved on keycloak-0, one on keycloak-1");
+    }
+
+    @Test
+    void unusableRsaCiphertextIsRejected() throws Exception {
+        assertOnlyUsableCiphertextIsAccepted("rsa-generated", "privateKey", addTestKey(keycloak0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(KeyType.class)
+    void unusableCiphertextIsRejected(KeyType type) throws Exception {
+        assertOnlyUsableCiphertextIsAccepted(type.providerId, type.sensitiveField, addKey(keycloak0, type, Map.of()));
+    }
+
+    @Test
+    void ecCiphertextIsRejectedAsEddsaKeyOnEveryNode() throws Exception {
+        // keycloak-0 has the ECDSA key decoded in its cache, keycloak-1 has not decrypted it.
+        String ecdsaId = addKey(keycloak0, KeyType.ECDSA, Map.of());
+        use(KeyType.ECDSA, 0, kidOf(ecdsaId));
+        String ecCiphertext = storedConfig(ecdsaId).get("ecdsaPrivateKey");
+        Map<String, String> eddsa = storedConfig(addKey(keycloak0, KeyType.EDDSA, Map.of()));
+
+        for (KeycloakRestClientExtension node : List.of(keycloak0, keycloak1)) {
+            HttpResponse<JsonNode> resp = postCopy(node, "eddsa-generated", eddsa, "eddsaPrivateKey", ecCiphertext);
+            Assertions.assertEquals(400, resp.statusCode(), String.valueOf(resp.body()));
+        }
+    }
+
+    @Test
+    void ecCiphertextAsSecretGivesTheSameResultOnEveryNode() throws Exception {
+        // The decoded EC key is cached on keycloak-0. The secret decoder reads the same plaintext as bytes.
+        String ecdsaId = addKey(keycloak0, KeyType.ECDSA, Map.of());
+        use(KeyType.ECDSA, 0, kidOf(ecdsaId));
+        String ecCiphertext = storedConfig(ecdsaId).get("ecdsaPrivateKey");
+        String plaintext = new String(openBao().transitDecrypt("transit", REALM_KEYS_TRANSIT_KEY, ecCiphertext,
+                ASSOCIATED_DATA), StandardCharsets.UTF_8);
+        Map<String, String> hmac = new HashMap<>(storedConfig(addKey(keycloak0, KeyType.HMAC, Map.of())));
+        hmac.put(SECRET_SIZE_FIELD, String.valueOf(Base64Url.decode(plaintext).length));
+
+        int status0 = postCopy(keycloak0, "hmac-generated", hmac, "secret", ecCiphertext).statusCode();
+        int status1 = postCopy(keycloak1, "hmac-generated", hmac, "secret", ecCiphertext).statusCode();
+        Assertions.assertEquals(status0, status1);
+    }
+
+    @Test
+    void encryptedRsaKeyWithoutCertificateIsRegenerated() throws Exception {
+        // As in the built-in factory, a missing certificate makes the parent factory generate a new key pair.
+        Map<String, String> source = new HashMap<>(storedConfig(addTestKey(keycloak0)));
+        source.remove("certificate");
+
+        HttpResponse<JsonNode> resp = postCopy(keycloak0, "rsa-generated", source, "privateKey",
+                source.get("privateKey"));
+        Assertions.assertEquals(201, resp.statusCode(), String.valueOf(resp.body()));
+        Map<String, String> stored = storedConfig(ManagedRealm.createdId(resp));
+        Assertions.assertTrue(stored.get("privateKey").startsWith(CIPHERTEXT_PREFIX), stored.toString());
+        Assertions.assertNotEquals(source.get("privateKey"), stored.get("privateKey"));
+        Assertions.assertTrue(stored.get("certificate").startsWith("MII"), stored.toString());
     }
 
     @Test
@@ -672,6 +730,60 @@ class RealmKeysIT {
         verifier.initVerify(publicKey);
         verifier.update(data);
         Assertions.assertTrue(verifier.verify(signer.sign()), type + ": private key does not match published key");
+    }
+
+    /**
+     * Admin REST create stores the given config, so a realm admin can supply any ciphertext. The copy of a usable
+     * key is accepted; ciphertext that Transit rejects, or that does not decrypt to a key, is not.
+     */
+    private void assertOnlyUsableCiphertextIsAccepted(String providerId, String sensitiveField,
+            String sourceComponentId) {
+        Map<String, String> source = storedConfig(sourceComponentId);
+        BaoClient openBao = openBao();
+        byte[] keyMaterial = openBao.transitDecrypt("transit", REALM_KEYS_TRANSIT_KEY, source.get(sensitiveField),
+                ASSOCIATED_DATA);
+        Map<String, String> unusable = Map.of(
+                "garbage", CIPHERTEXT_PREFIX + "Z2FyYmFnZQ==",
+                "not a key", openBao.transitEncrypt("transit", REALM_KEYS_TRANSIT_KEY,
+                        "AAAA".getBytes(StandardCharsets.UTF_8), ASSOCIATED_DATA),
+                "OTP purpose", openBao.transitEncrypt("transit", REALM_KEYS_TRANSIT_KEY, keyMaterial,
+                        "keycloak-otp:v1".getBytes(StandardCharsets.UTF_8)));
+
+        unusable.forEach((label, ciphertext) -> {
+            HttpResponse<JsonNode> resp = postCopy(providerId, source, sensitiveField, ciphertext);
+            Assertions.assertEquals(400, resp.statusCode(), label + ": " + resp.body());
+        });
+        for (JsonNode component : keyComponents()) {
+            Assertions.assertNotEquals("crafted-" + providerId, component.get("name").asText(), "stored");
+        }
+
+        HttpResponse<JsonNode> copy = postCopy(providerId, source, sensitiveField, source.get(sensitiveField));
+        Assertions.assertEquals(201, copy.statusCode(), String.valueOf(copy.body()));
+    }
+
+    /** Creates a component with the stored config of another one. A created component is deleted after the test. */
+    private static HttpResponse<JsonNode> postCopy(String providerId, Map<String, String> source,
+            String sensitiveField, String ciphertext) {
+        return postCopy(keycloak0, providerId, source, sensitiveField, ciphertext);
+    }
+
+    private static HttpResponse<JsonNode> postCopy(KeycloakRestClientExtension node, String providerId,
+            Map<String, String> source, String sensitiveField, String ciphertext) {
+        MultivaluedHashMap<String, String> config = new MultivaluedHashMap<>();
+        source.forEach(config::putSingle);
+        config.putSingle(sensitiveField, ciphertext);
+        ComponentRepresentation key = new ComponentRepresentation();
+        key.setName("crafted-" + providerId);
+        key.setProviderId(providerId);
+        key.setProviderType("org.keycloak.keys.KeyProvider");
+        key.setParentId(realm.id());
+        key.setConfig(config);
+        HttpResponse<JsonNode> resp = node.sendRequest(realm.path("/components"), "POST", Json.toJson(key));
+        if (resp.statusCode() == 201) {
+            String componentId = ManagedRealm.createdId(resp);
+            realm.cleanup(() -> keycloak0.sendRequest(realm.path("/components/" + componentId), "DELETE"));
+        }
+        return resp;
     }
 
     /** Keycloak stores RSA private keys as PKCS#1, which the JDK KeyFactory does not read. */

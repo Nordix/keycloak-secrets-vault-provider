@@ -8,6 +8,7 @@ import org.keycloak.credential.CredentialInput;
 import org.keycloak.credential.CredentialModel;
 import org.keycloak.credential.OTPCredentialProvider;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.ModelException;
 import org.keycloak.models.OTPPolicy;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.SingleUseObjectProvider;
@@ -25,7 +26,7 @@ import org.keycloak.util.JsonSerialization;
  *
  * Extends the built-in class because Keycloak casts the provider to {@link OTPCredentialProvider}
  * in OTPFormAuthenticator, ValidateOTP, ResetOTP and UpdateTotp.
- * An already encrypted value, as in an import of an export, is stored unchanged.
+ * An already encrypted value, as in an import of an export, is decrypted to check it and stored unchanged.
  * Cleartext values written before the provider was installed are still read.
  * The secretData stays the built-in JSON {"value": ...}, which other code parses without using the secret.
  */
@@ -41,6 +42,14 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
     public CredentialModel createCredential(RealmModel realm, UserModel user, OTPCredentialModel credentialModel) {
         String value = credentialModel.getOTPSecretData().getValue();
         if (OtpSecretProtection.isEncrypted(value)) {
+            // Admin REST and realm import pass the value as is; reject one that cannot be used for login.
+            // An OpenBao outage is not a problem of the value and is thrown as is.
+            try {
+                OtpSecretProtection.get().decrypt(value);
+            } catch (OtpSecretProtection.UnusableSecretException e) {
+                logger.warnf("Rejected encrypted OTP secret of user %s: %s", user.getUsername(), e.getMessage());
+                throw new ModelException("Failed to decrypt OTP secret", e);
+            }
             logger.debugf("Storing already encrypted OTP secret of user %s unchanged", user.getUsername());
         } else {
             // The parsed OTPSecretData of the model keeps the cleartext for the caller.

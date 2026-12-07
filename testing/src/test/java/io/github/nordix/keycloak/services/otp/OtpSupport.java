@@ -71,6 +71,10 @@ final class OtpSupport {
     /** The password is the same as the username. */
     static String createUser(ManagedRealm realm, KeycloakRestClientExtension via, String username,
             CredentialRepresentation otp) {
+        return realm.addUser(via, user(username, otp));
+    }
+
+    static UserRepresentation user(String username, CredentialRepresentation otp) {
         CredentialRepresentation password = new CredentialRepresentation();
         password.setType(CredentialRepresentation.PASSWORD);
         password.setValue(username);
@@ -88,7 +92,7 @@ final class OtpSupport {
         user.setFirstName(username);
         user.setLastName("Test");
         user.setCredentials(credentials);
-        return realm.addUser(via, user);
+        return user;
     }
 
     static CredentialRepresentation otpCredential(String secret, String credentialData) {

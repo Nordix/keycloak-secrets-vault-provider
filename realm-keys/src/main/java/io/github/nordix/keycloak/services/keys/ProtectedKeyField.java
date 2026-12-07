@@ -1,9 +1,9 @@
 package io.github.nordix.keycloak.services.keys;
 
 import java.util.Map;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.jboss.logging.Logger;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.component.ComponentValidationException;
 import org.keycloak.keys.Attributes;
@@ -17,6 +17,8 @@ import org.keycloak.keys.GeneratedEcdsaKeyProviderFactory;
  * encrypted on the next validateConfiguration of the component, for example by {@link RealmKeysMigration}.
  */
 final class ProtectedKeyField {
+
+    private static final Logger LOGGER = Logger.getLogger(ProtectedKeyField.class);
 
     static final ProtectedKeyField PRIVATE_KEY = new ProtectedKeyField(Attributes.PRIVATE_KEY_KEY);
     static final ProtectedKeyField SECRET = new ProtectedKeyField(Attributes.SECRET_KEY);
@@ -81,11 +83,26 @@ final class ProtectedKeyField {
      * The returned supplier calls Transit only when it is invoked. The decoded value is cached by
      * {@link RealmKeyProtection#decrypt}.
      */
-    <T> Supplier<T> decryptor(ComponentModel model, Function<String, T> decoder) {
+    <T> Supplier<T> decryptor(ComponentModel model, KeyDecoder<T> decoder) {
         String storedKeyName = model.get(TRANSIT_KEY_FIELD);
         String ciphertext = model.get(name);
         String owner = "Key component " + model.getId() + " of realm " + model.getParentId();
         return () -> RealmKeyProtection.get().decrypt(ciphertext, storedKeyName, owner, decoder);
+    }
+
+    /**
+     * Rejects ciphertext that cannot be used as a key. The admin REST create and realm import store the given config
+     * as is, so without this check unusable ciphertext would be saved and fail only when the key is used.
+     * An OpenBao outage is not a validation error and is thrown as is.
+     */
+    <T> T decryptForValidation(ComponentModel model, KeyDecoder<T> decoder) {
+        try {
+            return decryptor(model, decoder).get();
+        } catch (UnusableKeyMaterialException e) {
+            LOGGER.warnf("Rejected key component %s of realm %s: %s", model.getName(), model.getParentId(),
+                    e.getMessage());
+            throw new ComponentValidationException("Failed to decrypt key material", e);
+        }
     }
 
     /** The parent factories generate a new key when the field is missing. */

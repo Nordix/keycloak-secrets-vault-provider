@@ -11,10 +11,10 @@ import org.keycloak.crypto.KeyWrapper;
  */
 public class LazyPrivateKeyWrapper extends KeyWrapper {
 
-    private final Supplier<Key> privateKeySupplier;
+    private final Supplier<? extends Key> privateKeySupplier;
 
     /** {@code source} provides the metadata and must not contain the private key. */
-    public LazyPrivateKeyWrapper(KeyWrapper source, Supplier<Key> privateKeySupplier) {
+    public LazyPrivateKeyWrapper(KeyWrapper source, Supplier<? extends Key> privateKeySupplier) {
         this.privateKeySupplier = privateKeySupplier;
         setProviderId(source.getProviderId());
         setProviderPriority(source.getProviderPriority());

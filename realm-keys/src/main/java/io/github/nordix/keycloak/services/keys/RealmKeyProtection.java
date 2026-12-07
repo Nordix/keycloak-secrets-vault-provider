@@ -5,12 +5,12 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
 import org.jboss.logging.Logger;
 import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.BaoClient;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
@@ -42,7 +42,7 @@ public final class RealmKeyProtection {
     private final AuthenticatedBaoClient client;
     private final String mount;
     private final String keyName;
-    private final Map<String, CompletableFuture<Object>> cache = new ConcurrentHashMap<>();
+    private final Map<String, Entry> cache = new ConcurrentHashMap<>();
 
     RealmKeyProtection(AuthenticatedBaoClient client, String mount, String keyName) {
         this.client = client;
@@ -90,41 +90,59 @@ public final class RealmKeyProtection {
     /**
      * Decrypts with the configured Transit key; the stored key name is only compared.
      * <p>
-     * The decoded value is cached by ciphertext, so every caller of a ciphertext must use the same decoder. The cache
-     * survives realm cache invalidation, which drops the keys decoded by Keycloak. Concurrent callers of the same
-     * ciphertext share one Transit call. No lock is held during the call, so a slow OpenBao delays only the callers
-     * of that ciphertext. A failed decrypt is not cached.
+     * The plaintext is cached by ciphertext, and the decoded value per decoder, so the result of a ciphertext with a
+     * decoder is the same on every node, whatever other decoders were used before. The cache survives realm cache
+     * invalidation, which drops the keys decoded by Keycloak. Concurrent callers of the same ciphertext share one
+     * Transit call. No lock is held during the call, so a slow OpenBao delays only the callers of that ciphertext.
+     * A failed decrypt is not cached.
+     *
+     * @throws UnusableKeyMaterialException if Transit rejects the ciphertext or the decoder rejects the plaintext.
      */
-    @SuppressWarnings("unchecked")
-    public <T> T decrypt(String ciphertext, String storedKeyName, String owner, Function<String, T> decoder) {
-        CompletableFuture<Object> future = cache.get(ciphertext);
-        if (future == null) {
-            CompletableFuture<Object> created = new CompletableFuture<>();
-            future = cache.putIfAbsent(ciphertext, created);
-            if (future == null) {
-                future = created;
-                if (!keyName.equals(storedKeyName)) {
-                    // The stored name is set by admins and imports, so it is not logged.
-                    logger.warnf("%s records a different Transit key, but is decrypted with the configured key '%s'",
-                            owner, keyName);
-                }
-                try {
-                    byte[] plaintext = client.call(c -> c.transitDecrypt(mount, keyName, ciphertext, AAD.clone()));
-                    created.complete(decoder.apply(new String(plaintext, StandardCharsets.UTF_8)));
-                } catch (RuntimeException | Error e) {
-                    cache.remove(ciphertext, created);
-                    created.completeExceptionally(e);
-                    throw e;
-                }
+    <T> T decrypt(String ciphertext, String storedKeyName, String owner, KeyDecoder<T> decoder) {
+        Entry entry = cache.get(ciphertext);
+        if (entry == null) {
+            Entry created = new Entry();
+            entry = cache.putIfAbsent(ciphertext, created);
+            if (entry == null) {
+                entry = created;
+                transitDecrypt(ciphertext, storedKeyName, owner, created);
             }
         }
+        String plaintext;
         try {
-            return (T) future.join();
+            plaintext = entry.plaintext.join();
         } catch (CompletionException e) {
             if (e.getCause() instanceof RuntimeException) {
                 throw (RuntimeException) e.getCause();
             }
             throw e;
         }
+        return decoder.cast(entry.decoded.computeIfAbsent(decoder, d -> d.decode(plaintext)));
+    }
+
+    private void transitDecrypt(String ciphertext, String storedKeyName, String owner, Entry entry) {
+        if (!keyName.equals(storedKeyName)) {
+            // The stored name is set by admins and imports, so it is not logged.
+            logger.warnf("%s records a different Transit key, but is decrypted with the configured key '%s'",
+                    owner, keyName);
+        }
+        try {
+            byte[] plaintext = client.call(c -> c.transitDecrypt(mount, keyName, ciphertext, AAD.clone()));
+            entry.plaintext.complete(new String(plaintext, StandardCharsets.UTF_8));
+        } catch (BaoClient.CiphertextRejectedException e) {
+            UnusableKeyMaterialException unusable = new UnusableKeyMaterialException(e.getMessage(), e);
+            cache.remove(ciphertext, entry);
+            entry.plaintext.completeExceptionally(unusable);
+            throw unusable;
+        } catch (RuntimeException | Error e) {
+            cache.remove(ciphertext, entry);
+            entry.plaintext.completeExceptionally(e);
+            throw e;
+        }
+    }
+
+    private static final class Entry {
+        final CompletableFuture<String> plaintext = new CompletableFuture<>();
+        final Map<KeyDecoder<?>, Object> decoded = new ConcurrentHashMap<>();
     }
 }

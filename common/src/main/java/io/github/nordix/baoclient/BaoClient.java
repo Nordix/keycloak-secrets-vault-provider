@@ -421,8 +421,9 @@ public class BaoClient {
     /**
      * Decrypts ciphertext from {@link #transitEncrypt}.
      *
-     * @throws BaoClientException if the operation fails. Associated data that does not match the value given at
-     *                            encryption gives HTTP 400 "message authentication failed".
+     * @throws CiphertextRejectedException if Transit answers HTTP 400: malformed ciphertext, associated data that
+     *                                     does not match, a key version that does not exist, or a missing key.
+     * @throws BaoClientException          if the operation fails otherwise.
      */
     public byte[] transitDecrypt(String transitMountPath, String keyName, String ciphertext, byte[] associatedData) {
         Map<String, Object> body = new HashMap<>();
@@ -435,8 +436,12 @@ public class BaoClient {
                 body);
 
         if (!RestClient.isSuccessfulResponse(response)) {
-            throw new BaoClientException("Failed to decrypt with Transit key '" + keyName + "': HTTP "
-                    + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
+            String message = "Failed to decrypt with Transit key '" + keyName + "': HTTP " + response.statusCode()
+                    + " body: '" + response.body() + "'";
+            if (response.statusCode() == 400) {
+                throw new CiphertextRejectedException(message);
+            }
+            throw new BaoClientException(message, response.statusCode());
         }
         // Empty plaintext is returned as "" and is valid. A missing field is an error.
         JsonNode plaintext = response.body().path("data").path("plaintext");
@@ -494,6 +499,13 @@ public class BaoClient {
 
         public int getStatusCode() {
             return statusCode;
+        }
+    }
+
+    /** Transit answered a decrypt with HTTP 400, so the request is unusable as is; an outage gives other errors. */
+    public static class CiphertextRejectedException extends BaoClientException {
+        public CiphertextRejectedException(String message) {
+            super(message, 400);
         }
     }
 }

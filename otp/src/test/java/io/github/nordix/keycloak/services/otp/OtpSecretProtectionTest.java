@@ -112,6 +112,33 @@ class OtpSecretProtectionTest {
         Assertions.assertEquals("secret", protection.decrypt(String.join("|", parts)));
     }
 
+    @Test
+    void unusableValuesAreRejected() {
+        OtpSecretProtection protection = new OtpSecretProtection(client, "transit", "k", 1, 100);
+        String[] parts = protection.encrypt("secret").split("\\|");
+        String nonce = parts[4];
+        String otherNonce = nonce.substring(0, 5) + (nonce.charAt(5) == 'A' ? 'B' : 'A') + nonce.substring(6);
+
+        for (String value : new String[] {
+                String.join("|", parts[0], parts[1], "vault:v1:unknown", parts[3], parts[4]),
+                String.join("|", parts[0], parts[1], parts[2], parts[3], otherNonce),
+                String.join("|", parts[0], parts[1], parts[2]),
+                String.join("|", parts[0], parts[1], parts[2], "not base64!", parts[4]) }) {
+            Assertions.assertThrows(OtpSecretProtection.UnusableSecretException.class,
+                    () -> protection.decrypt(value), value);
+        }
+    }
+
+    @Test
+    void outageIsNotReportedAsUnusableValue() {
+        OtpSecretProtection protection = new OtpSecretProtection(client, "transit", "k", 1, 100);
+        String[] parts = protection.encrypt("secret").split("\\|");
+        String value = String.join("|", parts[0], parts[1], "vault:v1:outage", parts[3], parts[4]);
+
+        RuntimeException e = Assertions.assertThrows(RuntimeException.class, () -> protection.decrypt(value));
+        Assertions.assertFalse(e instanceof OtpSecretProtection.UnusableSecretException, e.toString());
+    }
+
     private static String wrappedSeed(String value) {
         return value.split("\\|")[2];
     }
@@ -126,18 +153,27 @@ class OtpSecretProtectionTest {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        respond(exchange, "{\"data\":{\"ciphertext\":\"" + ciphertext + "\"}}");
+        respond(exchange, 200, "{\"data\":{\"ciphertext\":\"" + ciphertext + "\"}}");
     }
 
+    /** Unknown ciphertext gets 400 like Transit, and "vault:v1:outage" gets 503. */
     private void decrypt(HttpExchange exchange) throws IOException {
         JsonNode body = MAPPER.readTree(exchange.getRequestBody());
-        respond(exchange, "{\"data\":{\"plaintext\":\"" + stored.get(body.path("ciphertext").asText()) + "\"}}");
+        String ciphertext = body.path("ciphertext").asText();
+        String plaintext = stored.get(ciphertext);
+        if ("vault:v1:outage".equals(ciphertext)) {
+            respond(exchange, 503, "{\"errors\":[\"Vault is sealed\"]}");
+        } else if (plaintext == null) {
+            respond(exchange, 400, "{\"errors\":[\"invalid ciphertext\"]}");
+        } else {
+            respond(exchange, 200, "{\"data\":{\"plaintext\":\"" + plaintext + "\"}}");
+        }
     }
 
-    private static void respond(HttpExchange exchange, String body) throws IOException {
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
         byte[] out = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(200, out.length);
+        exchange.sendResponseHeaders(status, out.length);
         exchange.getResponseBody().write(out);
         exchange.close();
     }

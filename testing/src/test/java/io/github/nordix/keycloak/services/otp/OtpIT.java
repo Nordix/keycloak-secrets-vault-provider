@@ -26,6 +26,7 @@ import static io.github.nordix.keycloak.services.otp.OtpSupport.otpCredential;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.storedColumn;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.storedValue;
 import static io.github.nordix.keycloak.services.otp.OtpSupport.totpCode;
+import static io.github.nordix.keycloak.services.otp.OtpSupport.user;
 
 import java.net.http.HttpResponse;
 import java.util.List;
@@ -58,6 +59,8 @@ import io.github.nordix.junit.Metrics;
  */
 @ExtendWith(LoggingExtension.class)
 class OtpIT {
+
+    private static final String CIPHERTEXT_GARBAGE = "vault:v1:Z2FyYmFnZQ==";
 
     @RegisterExtension
     private static final KeycloakRestClientExtension keycloak0 = new KeycloakRestClientExtension(KEYCLOAK_0_URL);
@@ -123,6 +126,32 @@ class OtpIT {
 
         Assertions.assertEquals(exported, storedValue(realm, "alice2"));
         Assertions.assertEquals(200, login(KEYCLOAK_0_URL, realm, "alice2", totpCode("alice-otp-secret-1234")));
+    }
+
+    @Test
+    void unusableEncryptedValueIsRejected() throws Exception {
+        // Admin REST and realm import pass an encrypted value as is, so the provider decrypts it before storing.
+        createUser(realm, keycloak0, "alice", otpCredential("alice-otp-secret-1234", TOTP_DATA));
+        String[] parts = storedValue(realm, "alice").substring(PREFIX.length()).split("\\|");
+        String nonce = parts[3];
+        String otherNonce = nonce.substring(0, 5) + (nonce.charAt(5) == 'A' ? 'B' : 'A') + nonce.substring(6);
+        Map<String, String> unusable = Map.of(
+                "seed rejected by Transit", PREFIX + String.join("|", parts[0], CIPHERTEXT_GARBAGE, parts[2],
+                        parts[3]),
+                "tampered nonce", PREFIX + String.join("|", parts[0], parts[1], parts[2], otherNonce),
+                "missing fields", PREFIX + String.join("|", parts[0], parts[1]));
+
+        unusable.forEach((label, value) -> {
+            HttpResponse<JsonNode> resp = keycloak0.sendRequest(realm.path("/users"), "POST",
+                    Json.toJson(user("mallory", otpCredential(value, TOTP_DATA))));
+            if (resp.statusCode() == 201) {
+                String userId = ManagedRealm.createdId(resp);
+                realm.cleanup(() -> keycloak0.sendRequest(realm.path("/users/" + userId), "DELETE"));
+            }
+            Assertions.assertEquals(400, resp.statusCode(), label + ": " + resp.body());
+            JsonNode users = keycloak0.sendRequest(realm.path("/users?exact=true&username=mallory"), "GET").body();
+            Assertions.assertEquals(0, users.size(), label + ": user created");
+        });
     }
 
     @Test
