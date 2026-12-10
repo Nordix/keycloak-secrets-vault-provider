@@ -11,6 +11,7 @@ import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 import io.github.nordix.baoclient.BaoClient;
+import io.github.nordix.baoclient.BaoPaths;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
@@ -74,6 +75,12 @@ public final class RealmKeyProtection {
         }
         String mount = scope.get("transit-mount", "transit");
         String keyName = scope.get("transit-key", "keycloak-realm-keys");
+        try {
+            BaoPaths.requirePath(mount, "transit-mount");
+            BaoPaths.requireSegment(keyName, "transit-key");
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(OPTION_PREFIX + e.getMessage(), e);
+        }
         logger.infof("Realm key protection: %s mount=%s transitKey=%s", client.describe(), mount, keyName);
         return new RealmKeyProtection(client, mount, keyName);
     }

@@ -17,6 +17,7 @@ import org.keycloak.services.resources.admin.ext.AdminRealmResourceProvider;
 import org.keycloak.services.resources.admin.ext.AdminRealmResourceProviderFactory;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.BaoPaths;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 public class SecretsManagerProviderFactory implements AdminRealmResourceProviderFactory {
@@ -42,6 +43,12 @@ public class SecretsManagerProviderFactory implements AdminRealmResourceProvider
         cacheName = scopedConfig.get("cache-name");
         if (!"1".equals(scopedConfig.get("kv-version", "1"))) {
             throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + "kv-version only '1' is supported");
+        }
+        try {
+            BaoPaths.requirePath(kvMount, "kv-mount");
+            BaoPaths.requirePathPrefixTemplate(kvPathPrefix, "kv-path-prefix");
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(CMD_LINE_OPTION_PREFIX + e.getMessage(), e);
         }
         logger.debugv("Initializing secrets-manager with {0} kv-mount={1} kv-path-prefix={2} cache-name={3}",
                 client.describe(), kvMount, kvPathPrefix, cacheName == null ? "<disabled>" : cacheName);

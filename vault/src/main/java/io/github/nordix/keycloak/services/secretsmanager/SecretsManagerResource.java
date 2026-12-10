@@ -32,6 +32,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 import io.github.nordix.baoclient.BaoClient;
+import io.github.nordix.baoclient.BaoPaths;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -79,7 +80,7 @@ public class SecretsManagerResource {
     private final AuthenticatedBaoClient client;
     private final String kvMount;
     private final String cacheName;
-    private final String resolvedRealmPathPrefix;
+    private final String kvPathPrefix;
     private final KeycloakSession session;
     private final AdminPermissionEvaluator auth;
 
@@ -96,7 +97,7 @@ public class SecretsManagerResource {
         this.client = client;
         this.kvMount = kvMount;
         this.cacheName = cacheName;
-        this.resolvedRealmPathPrefix = kvPathPrefix.replace("%realm%", realm.getName());
+        this.kvPathPrefix = kvPathPrefix;
         this.session = session;
     }
 
@@ -111,8 +112,9 @@ public class SecretsManagerResource {
 
         logger.debugv("Listing all secrets for realm {0}", realm.getName());
 
+        String prefix = realmPathPrefix();
         try {
-            List<String> secretKeys = client.call(c -> c.kv1ListKeys(kvMount, resolvedRealmPathPrefix));
+            List<String> secretKeys = client.call(c -> c.kv1ListKeys(kvMount, prefix));
             return Response.ok(new SecretsListResponse(secretKeys)).build();
         } catch (BaoClient.BaoClientException e) {
             logger.errorv(e, "Error listing secrets for realm {0}", realm.getName());
@@ -260,7 +262,17 @@ public class SecretsManagerResource {
      * @return the full path to the secret
      */
     private String fullPathToSecret(String id) {
-        return resolvedRealmPathPrefix + "/" + id;
+        return realmPathPrefix() + "/" + id;
+    }
+
+    private String realmPathPrefix() {
+        try {
+            return BaoPaths.realmPathPrefix(kvPathPrefix, realm.getName());
+        } catch (IllegalArgumentException e) {
+            logger.warnv("Secrets of realm {0} cannot be managed: {1}", realm.getName(), e.getMessage());
+            throw ErrorResponse.error("The realm name cannot be used in the secret path",
+                    Response.Status.BAD_REQUEST);
+        }
     }
 
     /**
@@ -270,7 +282,7 @@ public class SecretsManagerResource {
      * @param id the secret ID
      */
     private void validateSecretIdFormat(String id) {
-        if (!id.matches(SECRET_ID_REGEX)) {
+        if (!id.matches(SECRET_ID_REGEX) || id.equals(".") || id.equals("..")) {
             logger.warnv("Invalid secret ID: {0}. Must match regex {1}", id, SECRET_ID_REGEX);
             throw ErrorResponse.error("Invalid secret ID format. Must match regex " + SECRET_ID_REGEX,
                     Response.Status.BAD_REQUEST);

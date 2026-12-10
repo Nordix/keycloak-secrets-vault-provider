@@ -9,7 +9,10 @@
 
 package io.github.nordix.keycloak.services.secretsmanager;
 
+import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
@@ -26,6 +30,7 @@ import org.keycloak.representations.idm.UserRepresentation;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import io.github.nordix.baoclient.RestClient;
+import io.github.nordix.junit.Json;
 import io.github.nordix.junit.KeycloakRestClientExtension;
 import io.github.nordix.junit.LoggingExtension;
 import io.github.nordix.junit.ManagedRealm;
@@ -499,6 +504,60 @@ class SecretsManagerIT {
                 .sendRequest("/admin/realms/realm2/secrets-manager/my-secret", "GET");
         logger.infov("body: {0}", getResp2.body());
         Assertions.assertEquals(403, getResp2.statusCode());
+    }
+
+    /**
+     * OpenBao decodes %XX in the request path, so without the check the realm "vict%69m" would read and write the
+     * secrets of realm "victim", through the secrets manager and through ${vault.x} references.
+     */
+    @Test
+    void realmNameWithPercentCannotReachSecretsOfAnotherRealm() {
+        String victimSecret = "secret value of victim";
+        createExtraRealm(realmConfig("victim"));
+        HttpResponse<JsonNode> storeResp = keycloakAdminClient.sendRequest("/admin/realms/victim/secrets-manager/db",
+                "PUT", Map.of("secret", victimSecret));
+        Assertions.assertEquals(200, storeResp.statusCode(), "Failed to store secret: " + storeResp.body());
+
+        String attackerPath = "/admin/realms/vict%2569m";
+        keycloakAdminClient.createRealm(realmConfig("vict%69m"));
+        realm.cleanup(() -> keycloakAdminClient.deleteRealm("vict%2569m"));
+
+        ClientRepresentation client = new ClientRepresentation();
+        client.setClientId("attacker");
+        client.setPublicClient(false);
+        client.setServiceAccountsEnabled(true);
+        client.setSecret("${vault.db}");
+        HttpResponse<JsonNode> clientResp = keycloakAdminClient.sendRequest(attackerPath + "/clients", "POST",
+                Json.toJson(client));
+        Assertions.assertEquals(201, clientResp.statusCode(), "Failed to create client: " + clientResp.body());
+
+        Metrics metrics = new Metrics(OPENBAO_METRICS_URL);
+
+        Assertions.assertEquals(400,
+                keycloakAdminClient.sendRequest(attackerPath + "/secrets-manager/db", "GET").statusCode());
+        Assertions.assertEquals(400, keycloakAdminClient.sendRequest(attackerPath + "/secrets-manager/db", "PUT",
+                Map.of("secret", "overwritten")).statusCode());
+        Assertions.assertEquals(400,
+                keycloakAdminClient.sendRequest(attackerPath + "/secrets-manager/db", "DELETE").statusCode());
+        Assertions.assertEquals(400,
+                keycloakAdminClient.sendRequest(attackerPath + "/secrets-manager", "GET").statusCode());
+
+        RestClient tokenClient = new RestClient(URI.create(KEYCLOAK_BASE_URL))
+                .withHeader("Content-Type", "application/x-www-form-urlencoded");
+        HttpResponse<JsonNode> tokenResp = tokenClient.sendRequest("/realms/vict%2569m/protocol/openid-connect/token",
+                "POST", "grant_type=client_credentials&client_id=attacker&client_secret="
+                        + URLEncoder.encode(victimSecret, StandardCharsets.UTF_8));
+        Assertions.assertEquals(400, tokenResp.statusCode(), "Token response: " + tokenResp.body());
+
+        metrics.assertCounterIncrementedBy("vault_route_read_secret__count", 0);
+        metrics.assertCounterIncrementedBy("vault_route_create_secret__count", 0);
+        metrics.assertCounterIncrementedBy("vault_route_update_secret__count", 0);
+        metrics.assertCounterIncrementedBy("vault_route_list_secret__count", 0);
+        metrics.assertCounterIncrementedBy("vault_route_delete_secret__count", 0);
+
+        HttpResponse<JsonNode> victimResp = keycloakAdminClient.sendRequest("/admin/realms/victim/secrets-manager/db",
+                "GET");
+        Assertions.assertEquals(victimSecret, victimResp.body().get("secret").asText());
     }
 
     private static boolean containsOnlyCharactersFrom(String password, String... charClasses) {

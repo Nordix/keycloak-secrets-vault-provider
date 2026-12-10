@@ -23,6 +23,7 @@ import org.keycloak.connections.infinispan.InfinispanConnectionProvider;
 import org.infinispan.Cache;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
+import io.github.nordix.baoclient.BaoPaths;
 
 public class SecretsProvider implements VaultProvider {
 
@@ -37,7 +38,7 @@ public class SecretsProvider implements VaultProvider {
     private final String realm;
     private final AuthenticatedBaoClient client;
     private final String kvMount;
-    private String pathPrefix;
+    private final String kvPathPrefix;
     private final Cache<String, String> secretsCache;
 
     public SecretsProvider(String realm, AuthenticatedBaoClient client, String kvMount, String kvPathPrefix,
@@ -46,13 +47,7 @@ public class SecretsProvider implements VaultProvider {
         this.realm = realm;
         this.client = client;
         this.kvMount = kvMount;
-
-        pathPrefix = kvPathPrefix.replace("%realm%", realm);
-
-        // Remove trailing slash if present.
-        if (pathPrefix.endsWith("/")) {
-            pathPrefix = pathPrefix.substring(0, pathPrefix.length() - 1);
-        }
+        this.kvPathPrefix = kvPathPrefix;
 
         // Get the Infinispan cache for client secrets.
         if (cacheName != null && !cacheName.isEmpty()) {
@@ -103,6 +98,9 @@ public class SecretsProvider implements VaultProvider {
     private VaultRawSecret obtainSecretInternal(String vaultSecretId) throws IOException {
         validateSecretIdFormat(vaultSecretId);
 
+        // Checked per lookup, not in the constructor: background jobs such as LDAP sync reach this with realm
+        // names that Keycloak rejects in request URLs, such as "..".
+        final String pathPrefix = BaoPaths.realmPathPrefix(kvPathPrefix, realm);
         final String pathSuffix = vaultSecretId;
         final String fieldName;
         final String fullPath;

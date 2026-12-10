@@ -164,6 +164,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public BaoClient write(String path, Map<String, String> data) {
+        BaoPaths.requirePath(path, "Path");
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + path,
                 "POST",
@@ -194,6 +195,7 @@ public class BaoClient {
         if (secretPathPrefix == null) {
             secretPathPrefix = "";
         }
+        requireMountAndPath(kvMountPath, secretPathPrefix.isEmpty() ? null : secretPathPrefix);
         String listPath = "v1/" + kvMountPath + "/" + (secretPathPrefix.isEmpty() ? "" : secretPathPrefix + "/");
 
         HttpResponse<JsonNode> response = httpClient.sendRequest(
@@ -227,6 +229,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public Map<String, String> kv1Get(String kvMountPath, String secretPath) {
+        requireMountAndPath(kvMountPath, secretPath);
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + kvMountPath + "/" + secretPath,
                 "GET");
@@ -267,6 +270,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public void kv1Delete(String kvMountPath, String secretPath) {
+        requireMountAndPath(kvMountPath, secretPath);
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + kvMountPath + "/" + secretPath,
                 "DELETE");
@@ -297,6 +301,7 @@ public class BaoClient {
         if (secretPathPrefix == null) {
             secretPathPrefix = "";
         }
+        requireMountAndPath(kvMountPath, secretPathPrefix.isEmpty() ? null : secretPathPrefix);
         String listPath = "v1/" + kvMountPath + "/metadata/"
                 + (secretPathPrefix.isEmpty() ? "" : secretPathPrefix + "/");
 
@@ -332,6 +337,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public Map<String, String> kv2Get(String kvMountPath, String secretPath) {
+        requireMountAndPath(kvMountPath, secretPath);
         HttpResponse<JsonNode> response = httpClient.sendRequest(
                 "v1/" + kvMountPath + "/data/" + secretPath,
                 "GET");
@@ -367,6 +373,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public BaoClient kv2Upsert(String kvMountPath, String secretPath, Map<String, String> data) {
+        requireMountAndPath(kvMountPath, secretPath);
         // KVv2 expects the secret as a JSON object in the "data" field: {"data": {"key": "value"}}.
         Map<String, Object> body = new HashMap<>();
         body.put("data", data);
@@ -397,6 +404,7 @@ public class BaoClient {
      * @throws BaoClientException if the operation fails.
      */
     public String transitEncrypt(String transitMountPath, String keyName, byte[] plaintext, byte[] associatedData) {
+        requireMountAndKey(transitMountPath, keyName);
         Map<String, Object> body = new HashMap<>();
         body.put("plaintext", Base64.getEncoder().encodeToString(plaintext));
         body.put("associated_data", Base64.getEncoder().encodeToString(associatedData));
@@ -426,6 +434,7 @@ public class BaoClient {
      * @throws BaoClientException          if the operation fails otherwise.
      */
     public byte[] transitDecrypt(String transitMountPath, String keyName, String ciphertext, byte[] associatedData) {
+        requireMountAndKey(transitMountPath, keyName);
         Map<String, Object> body = new HashMap<>();
         body.put("ciphertext", ciphertext);
         body.put("associated_data", Base64.getEncoder().encodeToString(associatedData));
@@ -450,6 +459,18 @@ public class BaoClient {
                     + response.statusCode() + " body: '" + response.body() + "'", response.statusCode());
         }
         return Base64.getDecoder().decode(plaintext.asText());
+    }
+
+    private static void requireMountAndPath(String mountPath, String path) {
+        BaoPaths.requirePath(mountPath, "Mount path");
+        if (path != null) {
+            BaoPaths.requirePath(path, "Secret path");
+        }
+    }
+
+    private static void requireMountAndKey(String mountPath, String keyName) {
+        BaoPaths.requirePath(mountPath, "Mount path");
+        BaoPaths.requireSegment(keyName, "Transit key name");
     }
 
     // Helper methods for JSON conversion.

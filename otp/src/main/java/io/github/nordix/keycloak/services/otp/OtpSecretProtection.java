@@ -21,6 +21,7 @@ import org.keycloak.Config;
 
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 import io.github.nordix.baoclient.BaoClient;
+import io.github.nordix.baoclient.BaoPaths;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
@@ -116,6 +117,12 @@ public final class OtpSecretProtection {
         }
         String mount = scope.get("transit-mount", "transit");
         String keyName = scope.get("transit-key", "keycloak-otp");
+        try {
+            BaoPaths.requirePath(mount, "transit-mount");
+            BaoPaths.requireSegment(keyName, "transit-key");
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("--spi-credential--" + CONFIG_PROVIDER + "--" + e.getMessage(), e);
+        }
         int seedMaxUses = scope.getInt("seed-max-uses", 1000);
         int seedCacheSize = scope.getInt("seed-cache-size", 10000);
         logger.infof("OTP secret protection: %s mount=%s transitKey=%s seedMaxUses=%d seedCacheSize=%d",

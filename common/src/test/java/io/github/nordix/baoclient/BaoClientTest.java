@@ -23,6 +23,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -238,6 +239,53 @@ class BaoClientTest {
         }
     }
 
+    @Test
+    void pathsThatLeaveTheMountAreRejectedWithoutRequest() throws Exception {
+        try (StubServer stub = new StubServer(200, "{\"data\":{\"secret\":\"v\"}}")) {
+            BaoClient client = stub.client();
+            List<Executable> calls = List.of(
+                    () -> client.kv1Get("secret", "keycloak/../x"),
+                    () -> client.kv1Get("secret", "keycloak/./x"),
+                    () -> client.kv1Get("secret", "keycloak/%2e%2e/x"),
+                    () -> client.kv1Get("secret", "keycloak/a%2Fb"),
+                    () -> client.kv1Get("secret", "keycloak/vict%69m/db"),
+                    () -> client.kv1Get("secret", "keycloak/a?x=1"),
+                    () -> client.kv1Get("secret", "keycloak/a#x"),
+                    () -> client.kv1Get("secret", "keycloak//x"),
+                    () -> client.kv1Get("../sys", "health"),
+                    () -> client.kv1ListKeys("secret", "keycloak/.."),
+                    () -> client.kv1Upsert("secret", "keycloak/../x", Map.of("secret", "v")),
+                    () -> client.kv1Delete("secret", "keycloak/../x"),
+                    () -> client.transitEncrypt("transit", "../../sys/x", new byte[] { 1 }, new byte[0]),
+                    () -> client.transitDecrypt("transit/../sys", "k", "vault:v1:x", new byte[0]));
+            for (Executable call : calls) {
+                Assertions.assertThrows(IllegalArgumentException.class, call);
+            }
+            Assertions.assertNull(stub.lastPath, "no request sent");
+        }
+    }
+
+    @Test
+    void validPathsKeepWorking() throws Exception {
+        try (StubServer stub = new StubServer(200, "{\"data\":{\"keys\":[]}}")) {
+            stub.client().kv1ListKeys("secret", "keycloak/a..b");
+            Assertions.assertEquals("/v1/secret/keycloak/a..b/", stub.lastRawPath);
+            stub.client().kv1Get("team/kv", "keycloak/caf\u00e9/a.b");
+            Assertions.assertEquals("/v1/team/kv/keycloak/caf%C3%A9/a.b", stub.lastRawPath);
+        }
+    }
+
+    @Test
+    void baseUrlWithPathIsKept() throws Exception {
+        try (StubServer stub = new StubServer(200, "{\"data\":{\"secret\":\"v\"}}")) {
+            BaoClient client = new BaoClient(URI.create("http://127.0.0.1:" + stub.port() + "/openbao/"))
+                    .withToken("t");
+            client.kv1Get("secret", "keycloak/r/x");
+            Assertions.assertEquals("/openbao/v1/secret/keycloak/r/x", stub.lastRawPath);
+            Assertions.assertThrows(IllegalArgumentException.class, () -> client.kv1Get("secret", "../x"));
+        }
+    }
+
     /**
      * Answers every request with the given status and JSON body and records the last request.
      */
@@ -245,6 +293,7 @@ class BaoClientTest {
         private final HttpServer server;
         volatile String lastMethod;
         volatile String lastPath;
+        volatile String lastRawPath;
         volatile String lastBody;
 
         StubServer(int status, String responseBody) throws IOException {
@@ -252,6 +301,7 @@ class BaoClientTest {
             server.createContext("/", exchange -> {
                 lastMethod = exchange.getRequestMethod();
                 lastPath = exchange.getRequestURI().getPath();
+                lastRawPath = exchange.getRequestURI().getRawPath();
                 lastBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 byte[] out = responseBody.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -267,7 +317,11 @@ class BaoClientTest {
         }
 
         BaoClient client() {
-            return new BaoClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort())).withToken("t");
+            return new BaoClient(URI.create("http://127.0.0.1:" + port())).withToken("t");
+        }
+
+        int port() {
+            return server.getAddress().getPort();
         }
 
         JsonNode lastJson() throws IOException {
