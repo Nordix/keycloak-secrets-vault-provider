@@ -20,12 +20,8 @@ import org.keycloak.models.RealmModel;
 import io.github.nordix.keycloak.services.keys.EcKeySupport.Family;
 
 /**
- * Replaces the built-in "ecdh-generated" key provider factory by using the same provider ID.
- * See {@link EcKeySupport}.
- *
- * As in the built-in factory, the ECDH-ES fallback component has no "ecdhAlgorithm", so its key never matches the
- * lookup and every lookup creates another "fallback-ECDH-ES" component. With this factory, each of them also costs
- * a Transit encrypt call.
+ * Replaces the built-in factory by using the same provider ID. As in it, every lookup creates another
+ * "fallback-ECDH-ES" component without "ecdhAlgorithm", and each costs a Transit encrypt.
  */
 public class ProtectedGeneratedEcdhKeyProviderFactory extends GeneratedEcdhKeyProviderFactory {
 

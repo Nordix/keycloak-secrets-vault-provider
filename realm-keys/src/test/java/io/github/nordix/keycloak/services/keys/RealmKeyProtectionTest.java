@@ -38,9 +38,8 @@ import io.github.nordix.baoclient.AuthenticatedBaoClient;
 import io.github.nordix.baoclient.BaoClient;
 
 /**
- * Tests against a stub Transit. Decrypt returns the base64url text of "plain-" + ciphertext, which
- * {@link KeyDecoder#SECRET_BYTES} decodes and {@link KeyDecoder#RSA_PEM} rejects. Ciphertext "slow" waits until the
- * test releases it, "fail-once" fails with HTTP 400 on its first decrypt, and "sealed" always fails with HTTP 503.
+ * Stub Transit decrypt returns the base64url text of "plain-" + ciphertext, which {@link KeyDecoder#SECRET_BYTES}
+ * decodes and {@link KeyDecoder#RSA_PEM} rejects.
  */
 class RealmKeyProtectionTest {
 

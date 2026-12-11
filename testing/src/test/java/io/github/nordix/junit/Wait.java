@@ -15,9 +15,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
- * Polls a condition until it holds or the timeout passes.
- * An exception thrown by the condition counts as not yet holding. The last such exception becomes the cause of the
- * timeout failure.
+ * Polls a condition until it holds or the timeout passes. An exception from the condition counts as not holding;
+ * the last one becomes the cause of the timeout failure.
  */
 public final class Wait {
 

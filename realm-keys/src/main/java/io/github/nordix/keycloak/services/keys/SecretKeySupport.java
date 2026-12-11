@@ -16,11 +16,8 @@ import org.keycloak.keys.Attributes;
 import org.keycloak.keys.SecretKeyProviderUtils;
 
 /**
- * Shared logic of the protected "hmac-generated" and "aes-generated" factories.
- *
- * The base64url secret is stored as Transit ciphertext and the kid as cleartext. The parent factory detects a size
- * change by decoding the secret, so the size is stored separately in {@link #SIZE_FIELD}. Unlike RSA and EC keys,
- * there is no public part to check the decrypted secret against.
+ * The secret is stored as Transit ciphertext. The parent factory detects a size change by decoding the secret, so
+ * the size is stored separately in {@link #SIZE_FIELD}.
  */
 final class SecretKeySupport {
 
@@ -33,9 +30,8 @@ final class SecretKeySupport {
     }
 
     /**
-     * The parent provider constructor (AbstractGeneratedSecretKeyProvider) decodes the secret unless a SecretKey note
-     * is present. A placeholder note on a copy of the model stops it from decoding the ciphertext. The placeholder is
-     * never returned, since the protected providers override getKeysStream.
+     * The parent constructor decodes the secret unless a SecretKey note is present. A placeholder note on a copy
+     * prevents that; the overridden getKeysStream never returns it.
      */
     static ComponentModel withoutSecretDecoding(ComponentModel model) {
         ComponentModel copy = new ComponentModel(model);
@@ -61,9 +57,8 @@ final class SecretKeySupport {
     }
 
     /**
-     * Same checks as AbstractGeneratedSecretKeyProviderFactory, but the size is read from {@link #SIZE_FIELD} instead
-     * of the decoded secret. Returns false if the size changed. The secret is then removed so that the parent factory
-     * generates a new one.
+     * Same checks as AbstractGeneratedSecretKeyProviderFactory, with the size read from {@link #SIZE_FIELD}. Returns
+     * false if the size changed, after removing the secret so the parent factory generates one.
      */
     static boolean validateEncrypted(ComponentModel model, int defaultSize) {
         SecretKeyProviderUtils.validateConfiguration(model).checkList(Attributes.SECRET_SIZE_PROPERTY, false);
@@ -79,6 +74,7 @@ final class SecretKeySupport {
             model.put(Attributes.SECRET_SIZE_KEY, currentSize);
         }
         byte[] secret = FIELD.decryptForValidation(model, KeyDecoder.SECRET_BYTES);
+        // Unlike RSA and EC keys, there is no public part to check the decrypted secret against.
         if (secret.length != currentSize) {
             throw new ComponentValidationException("Secret size does not match " + SIZE_FIELD);
         }

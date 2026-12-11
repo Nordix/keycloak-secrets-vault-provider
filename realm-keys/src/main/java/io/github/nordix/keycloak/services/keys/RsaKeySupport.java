@@ -16,8 +16,6 @@ import org.keycloak.keys.Attributes;
 import org.keycloak.provider.ConfigurationValidationHelper;
 
 /**
- * Shared logic of the protected "rsa-generated" and "rsa-enc-generated" factories.
- *
  * The private key PEM is stored as Transit ciphertext. The certificate and kid stay cleartext, so the public key is
  * available without calling Transit.
  */
@@ -35,8 +33,8 @@ final class RsaKeySupport {
     }
 
     /**
-     * The public key comes from the certificate and, unlike in the built-in provider, is not derived from the private
-     * key, which is decrypted only when it is used. A mismatched pair is not detected, so tokens fail validation.
+     * The public key comes from the certificate, not the private key, which is decrypted only on use. A mismatched
+     * pair is not detected and tokens fail validation.
      */
     static KeyWrapper loadEncryptedKey(ComponentModel model, KeyWrapperFactory factory) {
         X509Certificate certificate = PemUtils.decodeCertificate(model.get(Attributes.CERTIFICATE_KEY));
@@ -47,9 +45,8 @@ final class RsaKeySupport {
     }
 
     /**
-     * Validates an encrypted component, reading the key size from the certificate. Returns false if the key size
-     * changed or the certificate is missing. The key is then removed so that the parent factory generates a new one,
-     * as the built-in factory does.
+     * Reads the key size from the certificate. Returns false if the size changed or the certificate is missing,
+     * after removing the key so the parent factory generates one.
      */
     static boolean validateEncrypted(ComponentModel model, int defaultKeySize) {
         // Same checks as AbstractRsaKeyProviderFactory and AbstractGeneratedRsaKeyProviderFactory.

@@ -34,19 +34,18 @@ import org.keycloak.representations.idm.UserRepresentation;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * Test realm created from a {@link RealmRepresentation} and deleted when the tests are done.
- * With the default {@link Lifecycle#CLASS}, all tests of the class share the realm and each test undoes its own
- * changes with cleanup tasks, which run after the test in reverse order.
- * If a cleanup task fails or the test calls {@link #dirty()}, the realm is recreated before the next test.
- * {@link Lifecycle#METHOD} creates a new realm for every test. Use it for state that only a new realm resets,
- * such as provider state that Keycloak keeps in memory per realm.
+ * Test realm created from a {@link RealmRepresentation} and deleted when the tests are done. Cleanup tasks run after
+ * each test in reverse order.
  */
 public class ManagedRealm implements BeforeAllCallback, BeforeEachCallback, AfterEachCallback, AfterAllCallback {
 
     private static Logger logger = Logger.getLogger(ManagedRealm.class);
 
     public enum Lifecycle {
-        CLASS, METHOD
+        /** Tests share the realm. A failed cleanup task or {@link ManagedRealm#dirty()} recreates it for the next test. */
+        CLASS,
+        /** For state that only a new realm resets, such as provider state that Keycloak keeps in memory per realm. */
+        METHOD
     }
 
     @FunctionalInterface

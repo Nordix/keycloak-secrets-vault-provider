@@ -13,11 +13,8 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 
 /**
- * Replaces the built-in "rsa-enc-generated" key provider factory by using the same provider ID.
- * See {@link RsaKeySupport}.
- *
- * As in the built-in factory, the provider is an {@link ImportedRsaKeyProvider}, which marks the key passive once
- * the certificate expires.
+ * Replaces the built-in factory by using the same provider ID. See {@link RsaKeySupport}. As built in, an
+ * {@link ImportedRsaKeyProvider} marks the key passive once the certificate expires.
  */
 public class ProtectedGeneratedRsaEncKeyProviderFactory extends GeneratedRsaEncKeyProviderFactory {
 

@@ -22,13 +22,8 @@ import org.keycloak.models.utils.TimeBasedOTP;
 import org.keycloak.util.JsonSerialization;
 
 /**
- * Stores the OTP secret encrypted by {@link OtpSecretProtection}.
- *
- * Extends the built-in class because Keycloak casts the provider to {@link OTPCredentialProvider}
- * in OTPFormAuthenticator, ValidateOTP, ResetOTP and UpdateTotp.
- * An already encrypted value, as in an import of an export, is decrypted to check it and stored unchanged.
- * Cleartext values written before the provider was installed are still read.
- * The secretData stays the built-in JSON {"value": ...}, which other code parses without using the secret.
+ * Extends the built-in class because Keycloak casts the provider to {@link OTPCredentialProvider} in
+ * OTPFormAuthenticator, ValidateOTP, ResetOTP and UpdateTotp.
  */
 public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
 
@@ -42,8 +37,8 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
     public CredentialModel createCredential(RealmModel realm, UserModel user, OTPCredentialModel credentialModel) {
         String value = credentialModel.getOTPSecretData().getValue();
         if (OtpSecretProtection.isEncrypted(value)) {
-            // Admin REST and realm import pass the value as is; reject one that cannot be used for login.
-            // An OpenBao outage is not a problem of the value and is thrown as is.
+            // Admin REST and realm import, such as of an export, pass the value as is; reject one unusable for
+            // login. OpenBao outages propagate.
             try {
                 OtpSecretProtection.get().decrypt(value);
             } catch (OtpSecretProtection.UnusableSecretException e) {
@@ -106,7 +101,10 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
         return false;
     }
 
-    /** Decodes the secret as UTF-8 or BASE32 like the built-in code. */
+    /**
+     * Decodes the secret as UTF-8 or BASE32 like the built-in code. Cleartext values written before the provider
+     * was installed are still read.
+     */
     private static byte[] decodedSecret(CredentialModel stored, OTPCredentialModel otpCredentialModel) {
         String value = otpCredentialModel.getOTPSecretData().getValue();
         if (!OtpSecretProtection.isEncrypted(value)) {
@@ -118,6 +116,7 @@ public class ProtectedOTPCredentialProvider extends OTPCredentialProvider {
         return OTPCredentialModel.createFromCredentialModel(decrypted).getDecodedSecret();
     }
 
+    /** Keeps the built-in JSON {"value": ...}, which other Keycloak code parses without using the secret. */
     private static String toJson(OTPSecretData secretData) {
         try {
             return JsonSerialization.writeValueAsString(secretData);

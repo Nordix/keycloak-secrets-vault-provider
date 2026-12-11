@@ -26,8 +26,8 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.nordix.baoclient.AuthenticatedBaoClient;
 
 /**
- * The vault SPI is also called by background jobs such as LDAP sync, where Keycloak does not reject realm names that
- * are dot segments, so the provider must not build a request path from them.
+ * Background jobs such as LDAP sync call the vault SPI without Keycloak rejecting dot-segment realm names, so the
+ * provider must not build a request path from them.
  */
 class SecretsProviderTest {
 

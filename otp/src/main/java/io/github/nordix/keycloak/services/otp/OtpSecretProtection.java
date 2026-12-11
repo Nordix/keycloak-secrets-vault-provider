@@ -25,23 +25,8 @@ import io.github.nordix.baoclient.BaoPaths;
 import io.github.nordix.baoclient.InvalidOptionException;
 
 /**
- * Encrypts OTP secrets with keys derived from a random 32-byte seed that is wrapped by Transit.
- *
- * Each node keeps a current seed in memory and makes a new one after {@code seed-max-uses}
- * encryptions. Losing the current seed is harmless, because every stored value carries its own wrapped seed.
- * The key of each value is HKDF-SHA256 of the seed with a random 16-byte salt and info "keycloak-otp:v1".
- * The secret is encrypted with AES-256-GCM, a random 12-byte nonce and associated data "keycloak-otp:v1".
- * The associated data is not bound to realm, user or credential IDs, so realm import with new IDs keeps working.
- * Unwrapped seeds are cached without expiry, so one Transit decrypt serves every value that shares the seed.
- *
- * The "value" field of the OTP secretData is stored as
- * {@code secrets-provider-otp:v1|<transit key>|<wrapped seed>|<salt>|<nonce + ciphertext>},
- * where salt and nonce + ciphertext are unpadded base64url. The transit key name is recorded for information only.
- *
- * Options are given as {@code --spi-credential--secrets-provider--<option>}: the connection and authentication
- * options of {@link AuthenticatedBaoClient}, {@code transit-mount} (default transit), {@code transit-key}
- * (default keycloak-otp, created by the operator), {@code seed-max-uses} (default 1000) and
- * {@code seed-cache-size} (default 10000).
+ * Encrypts OTP secrets with keys derived from a random seed wrapped by Transit. Every stored value carries its own
+ * wrapped seed, so losing the in-memory seed is harmless.
  */
 public final class OtpSecretProtection {
 
@@ -51,6 +36,7 @@ public final class OtpSecretProtection {
     public static final String PREFIX = "secrets-provider-otp:v1|";
 
     private static final String SEPARATOR = "|";
+    /** Not bound to realm, user or credential IDs, so realm import with new IDs keeps working. */
     private static final byte[] AAD = "keycloak-otp:v1".getBytes(StandardCharsets.UTF_8);
     private static final int SEED_LENGTH = 32;
     private static final int SALT_LENGTH = 16;
@@ -71,6 +57,7 @@ public final class OtpSecretProtection {
 
     private CurrentSeed currentSeed;
 
+    /** No expiry, so one Transit decrypt serves every value that shares the seed. */
     private final Map<String, byte[]> seedCache;
 
     /** Read by tests. */
@@ -93,6 +80,7 @@ public final class OtpSecretProtection {
     /** Not a registered provider ID. It only names the option scope, matching the options of the vault provider. */
     public static final String CONFIG_PROVIDER = "secrets-provider";
 
+    /** Returns the shared instance, configured from the credential SPI scope on first use. */
     public static OtpSecretProtection get() {
         OtpSecretProtection result = instance;
         if (result == null) {
@@ -134,6 +122,7 @@ public final class OtpSecretProtection {
         return value != null && value.startsWith(PREFIX);
     }
 
+    /** Returns the stored form of the secret. Transit is called only when a new seed is needed. */
     public String encrypt(String value) {
         CurrentSeed seed = acquireSeed();
         byte[] salt = randomBytes(SALT_LENGTH);
@@ -174,9 +163,8 @@ public final class OtpSecretProtection {
     }
 
     /**
-     * The Transit call for a new seed runs without holding the lock, so a slow OpenBao does not block encryptions
-     * that can still use the current seed. Callers that need a new seed at the same time each wrap their own; the
-     * last one becomes the current seed.
+     * Transit runs without the lock, so a slow OpenBao does not block encryptions that can use the current seed.
+     * Concurrent callers each wrap a seed; the last becomes current.
      */
     private CurrentSeed acquireSeed() {
         synchronized (this) {

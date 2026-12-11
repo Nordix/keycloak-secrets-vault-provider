@@ -71,11 +71,8 @@ import io.github.nordix.junit.ManagedRealm;
 import io.github.nordix.junit.Metrics;
 
 /**
- * The secret part of generated realm keys is stored as Transit ciphertext and decrypted once per node on first use.
- * Cleartext keys written before the provider was installed keep working until they are migrated.
- *
- * Tests that need a key that no node has decrypted yet add their own key provider. It has a higher priority than the
- * default keys of the realm, so it becomes the active key.
+ * Tests that need a key no node has decrypted yet add their own key provider, with a higher priority than the
+ * default keys of the realm so it becomes active.
  */
 @ExtendWith(LoggingExtension.class)
 class RealmKeysIT {
@@ -621,7 +618,7 @@ class RealmKeysIT {
         return realm.addComponent(admin, key);
     }
 
-    /** Makes Keycloak use the key on the node. */
+    /** Sends a request that needs the secret part, so that Keycloak decrypts it there. */
     private static void use(KeyType type, int node, String kid) throws Exception {
         String url = keycloakUrl(node);
         switch (type) {
@@ -635,8 +632,8 @@ class RealmKeysIT {
     }
 
     /**
-     * Decrypts the default RS256, HS512 and AES keys of the realm on both nodes before a test counts Transit calls.
-     * The cache does not expire, so later calls make no Transit calls.
+     * Decrypts the default RS256, HS512 and AES keys on both nodes before a test counts Transit calls; the cache does
+     * not expire, so later uses make no calls.
      */
     private static void warmUpDefaultKeys() throws Exception {
         for (int node = 0; node < 2; node++) {
@@ -702,9 +699,8 @@ class RealmKeysIT {
     }
 
     /**
-     * The providers do not check the decrypted private key against the published public key, so a stored pair that
-     * does not match would only show up as tokens that fail validation. rsa-generated is covered by the token
-     * signature checks instead.
+     * The providers do not check the decrypted private key against the published public key. rsa-generated is
+     * covered by the token signature checks instead.
      */
     private static void assertPrivateKeyMatchesPublishedKey(KeyType type, String componentId) throws Exception {
         Map<String, String> stored = storedConfig(componentId);
@@ -733,8 +729,8 @@ class RealmKeysIT {
     }
 
     /**
-     * Admin REST create stores the given config, so a realm admin can supply any ciphertext. The copy of a usable
-     * key is accepted; ciphertext that Transit rejects, or that does not decrypt to a key, is not.
+     * Admin REST create stores the given config, so a realm admin can supply any ciphertext. Only ciphertext that
+     * Transit accepts and that decrypts to a key is accepted.
      */
     private void assertOnlyUsableCiphertextIsAccepted(String providerId, String sensitiveField,
             String sourceComponentId) {

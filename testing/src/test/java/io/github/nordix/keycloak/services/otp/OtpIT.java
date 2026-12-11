@@ -51,11 +51,8 @@ import io.github.nordix.junit.ManagedRealm;
 import io.github.nordix.junit.Metrics;
 
 /**
- * Credentials are created through the admin REST API, which calls createCredential of the provider. They are used
- * with direct grant logins, which call isValid.
- *
- * Seed creation and caching depend on provider state that only a new realm resets, so they are tested in
- * {@link OtpSeedIT}.
+ * Credentials are created through admin REST, which calls createCredential, and used with direct grant logins, which
+ * call isValid. Seed tests need a new realm, so they are in {@link OtpSeedIT}.
  */
 @ExtendWith(LoggingExtension.class)
 class OtpIT {

@@ -98,8 +98,7 @@ public class SecretsProvider implements VaultProvider {
     private VaultRawSecret obtainSecretInternal(String vaultSecretId) throws IOException {
         validateSecretIdFormat(vaultSecretId);
 
-        // Checked per lookup, not in the constructor: background jobs such as LDAP sync reach this with realm
-        // names that Keycloak rejects in request URLs, such as "..".
+        // Checked per lookup: background jobs such as LDAP sync pass realm names that requests reject, such as "..".
         final String pathPrefix = BaoPaths.realmPathPrefix(kvPathPrefix, realm);
         final String pathSuffix = vaultSecretId;
         final String fieldName;

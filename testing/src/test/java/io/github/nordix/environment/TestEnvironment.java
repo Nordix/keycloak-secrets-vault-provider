@@ -36,8 +36,8 @@ public final class TestEnvironment {
     public static final String OPENBAO_METRICS_URL = OPENBAO_URL + "/v1/sys/metrics?format=prometheus";
 
     /**
-     * OpenBao route metrics of the Transit mounts used by the realm keys provider ("transit") and the OTP provider
-     * ("transit-otp"). OpenBao counts an encrypt call with a new Transit key as "create" and other calls as "update".
+     * Route metrics of the realm keys ("transit") and OTP ("transit-otp") Transit mounts. OpenBao counts an encrypt
+     * call with a new Transit key as "create" and other calls as "update".
      */
     public static final String[] REALM_KEYS_TRANSIT_CALLS = {
             "vault_route_create_transit__count", "vault_route_update_transit__count" };

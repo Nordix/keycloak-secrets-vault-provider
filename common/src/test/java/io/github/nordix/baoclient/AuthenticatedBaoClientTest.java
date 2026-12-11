@@ -35,8 +35,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 
 /**
- * Tests against a stub OpenBao. The stub issues tokens tok-1, tok-2 and so on at Kubernetes login. Reading
- * secret/x returns the token that was sent, or HTTP 403 if the token is revoked.
+ * The stub OpenBao issues tokens tok-1, tok-2 and so on at Kubernetes login. Reading secret/x returns the token
+ * that was sent, or HTTP 403 if the token is revoked.
  */
 class AuthenticatedBaoClientTest {
 

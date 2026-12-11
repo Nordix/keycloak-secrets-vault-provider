@@ -6,8 +6,8 @@ import java.util.function.Supplier;
 import org.keycloak.crypto.KeyWrapper;
 
 /**
- * KeyWrapper that decrypts the private key when it is used. The public key, certificate and kid are set directly,
- * so JWKS, token verification and the admin keys listing do not call Transit.
+ * Decrypts the private key when it is used. The public key, certificate and kid are set directly, so JWKS, token
+ * verification and admin key listing do not call Transit.
  */
 public class LazyPrivateKeyWrapper extends KeyWrapper {
 

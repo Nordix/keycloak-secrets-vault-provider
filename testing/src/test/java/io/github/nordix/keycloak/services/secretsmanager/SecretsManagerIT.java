@@ -507,8 +507,8 @@ class SecretsManagerIT {
     }
 
     /**
-     * OpenBao decodes %XX in the request path, so without the check the realm "vict%69m" would read and write the
-     * secrets of realm "victim", through the secrets manager and through ${vault.x} references.
+     * OpenBao decodes %XX in the request path, so without the check realm "vict%69m" would read and write the
+     * secrets of "victim", through the secrets manager and ${vault.x} references.
      */
     @Test
     void realmNameWithPercentCannotReachSecretsOfAnotherRealm() {

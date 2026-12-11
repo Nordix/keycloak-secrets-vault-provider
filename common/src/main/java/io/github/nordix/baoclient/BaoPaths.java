@@ -9,9 +9,8 @@
 package io.github.nordix.baoclient;
 
 /**
- * Checks for values that become part of an OpenBao request path, so that a value cannot point the request at
- * another path. {@link java.net.URI#resolve} removes "." and ".." segments, and OpenBao decodes every %XX in the
- * path, so "vict%69m" reads the path of "victim".
+ * Checks values that become part of an OpenBao request path. {@link java.net.URI#resolve} removes "." and ".."
+ * segments, and OpenBao decodes every %XX, so "vict%69m" reads the path of "victim".
  */
 public final class BaoPaths {
 
@@ -45,8 +44,8 @@ public final class BaoPaths {
     }
 
     /**
-     * Replaces %realm% in the prefix with the realm name, which must be one segment so that a realm cannot reach
-     * the path of another realm. A trailing '/' of the prefix is removed.
+     * The realm name replacing %realm% must be one segment so that a realm cannot reach the path of another realm.
+     * A trailing '/' is removed.
      */
     public static String realmPathPrefix(String prefixTemplate, String realmName) {
         String prefix = prefixTemplate;

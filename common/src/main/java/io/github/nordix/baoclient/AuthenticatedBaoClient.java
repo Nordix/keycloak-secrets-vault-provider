@@ -24,15 +24,8 @@ import java.util.function.Supplier;
 import org.jboss.logging.Logger;
 
 /**
- * Calls OpenBao with a login token that is reused across calls.
- * <p>
- * With Kubernetes auth, the service account token file is read again at every login because the kubelet rotates
- * projected tokens. The client logs in again when 3/4 of the token lease has passed. If a call fails with HTTP 403,
- * the token may have been revoked or expired early, so the client logs in again and retries the call once.
- * Token auth uses a static token that is never renewed and is meant for development and testing only.
- * <p>
- * Each login creates a new {@link BaoClient}, so calls running on other threads keep using their old client
- * until they finish. All BaoClients share one HTTP client, and with it the connection pool.
+ * Calls OpenBao with a login token that is reused across calls. Token auth never renews its static token and is
+ * meant for development and testing only.
  */
 public final class AuthenticatedBaoClient {
 
@@ -124,7 +117,8 @@ public final class AuthenticatedBaoClient {
     }
 
     /**
-     * On HTTP 403 with Kubernetes auth, logs in again and retries the operation once.
+     * On HTTP 403 with Kubernetes auth, logs in again and retries the operation once, because the token may have
+     * been revoked or expired early.
      *
      * @throws BaoClientException if login or the operation fails.
      */
@@ -159,7 +153,10 @@ public final class AuthenticatedBaoClient {
         return relogin(current);
     }
 
-    /** Logs in unless another thread already replaced {@code stale}. */
+    /**
+     * Logs in unless another thread already replaced {@code stale}. Calls on other threads keep their old client
+     * until they finish.
+     */
     private synchronized Session relogin(Session stale) {
         Session current = session;
         if (current != stale && current != null && !current.needsRefresh(clock.instant())) {
@@ -178,6 +175,7 @@ public final class AuthenticatedBaoClient {
         }
         Instant start = clock.instant();
         try {
+            // The token file is read at every login because the kubelet rotates projected tokens.
             client.loginWithKubernetes(serviceAccountFile, role);
         } catch (IOException e) {
             throw new BaoClient.BaoClientException("Failed to read service account token file " + serviceAccountFile
@@ -223,8 +221,8 @@ public final class AuthenticatedBaoClient {
     }
 
     /**
-     * One HTTP client for all logins. It is rebuilt when the CA file changes, which is checked at login, so a
-     * rotated CA is trusted from the next login on.
+     * One HTTP client and connection pool for all logins. It is rebuilt when the CA file changes, checked at login,
+     * so a rotated CA is trusted from the next login.
      */
     private static final class SharedHttpClient {
         private final Duration connectTimeout;

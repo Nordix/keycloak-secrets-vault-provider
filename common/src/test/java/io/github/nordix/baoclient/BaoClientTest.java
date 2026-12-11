@@ -433,8 +433,8 @@ class BaoClientTest {
     }
 
     /**
-     * A successful response without ciphertext must fail, otherwise an empty string would be stored as the key.
-     * OpenBao returns such a response when the request path reaches another endpoint, such as transit/keys/.
+     * Otherwise an empty string would be stored as the key. OpenBao returns a successful response without
+     * ciphertext when the request path reaches another endpoint, such as transit/keys/.
      */
     @Test
     void testTransitEncryptWithoutCiphertextFails() throws Exception {

@@ -11,10 +11,8 @@ import org.keycloak.keys.GeneratedEcdhKeyProviderFactory;
 import org.keycloak.keys.GeneratedEcdsaKeyProviderFactory;
 
 /**
- * Component config field that holds the key material of a protected provider, such as "privateKey" of
- * "rsa-generated". The value is Transit ciphertext ("vault:v1:...") and the name of the Transit key is stored in
- * {@link #TRANSIT_KEY_FIELD}. Cleartext values written before the provider was installed are still read. They are
- * encrypted on the next validateConfiguration of the component, for example by {@link RealmKeysMigration}.
+ * Component config field with the key material of a protected provider. Cleartext values written before the
+ * provider was installed are still read, and encrypted on the next validateConfiguration.
  */
 final class ProtectedKeyField {
 
@@ -49,14 +47,9 @@ final class ProtectedKeyField {
         this.name = name;
     }
 
-    /** Returns null if the provider is not protected. */
-    static ProtectedKeyField forProvider(String providerId) {
-        return BY_PROVIDER.get(providerId);
-    }
-
     /** Returns null if the component is not of a protected type. */
     static ProtectedKeyField of(ComponentModel model) {
-        return forProvider(model.getProviderId());
+        return BY_PROVIDER.get(model.getProviderId());
     }
 
     String name() {
@@ -91,9 +84,8 @@ final class ProtectedKeyField {
     }
 
     /**
-     * Rejects ciphertext that cannot be used as a key. The admin REST create and realm import store the given config
-     * as is, so without this check unusable ciphertext would be saved and fail only when the key is used.
-     * An OpenBao outage is not a validation error and is thrown as is.
+     * Admin REST create and realm import store the config as is, so without this check unusable ciphertext would
+     * fail only when the key is used. OpenBao outages propagate.
      */
     <T> T decryptForValidation(ComponentModel model, KeyDecoder<T> decoder) {
         try {

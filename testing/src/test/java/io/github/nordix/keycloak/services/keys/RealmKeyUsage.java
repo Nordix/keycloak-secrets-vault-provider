@@ -46,9 +46,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.nordix.junit.Json;
 
 /**
- * Requests that make Keycloak use a realm key of a given type, and the clients they need. Signature keys sign access
- * tokens. The HS512 key signs and verifies refresh tokens. The AES key encrypts and decrypts the KC_RESTART cookie.
- * RSA-OAEP and ECDH-ES keys decrypt encrypted request objects.
+ * Signature keys sign access tokens. The HS512 key signs and verifies refresh tokens. The AES key encrypts the
+ * KC_RESTART cookie. RSA-OAEP and ECDH-ES keys decrypt encrypted request objects.
  */
 final class RealmKeyUsage {
 
@@ -119,8 +118,8 @@ final class RealmKeyUsage {
     }
 
     /**
-     * The login page sets the KC_RESTART cookie, which is encrypted with the AES key. Restarting the login with only
-     * that cookie and no auth session cookie makes Keycloak decrypt it. Returns the kid of the cookie.
+     * The login page's KC_RESTART cookie is AES-encrypted. Restarting the login with only that cookie, without an auth
+     * session cookie, makes Keycloak decrypt it. Returns its kid.
      */
     String restartLogin(String baseUrl) throws Exception {
         HttpResponse<String> login = get(baseUrl + authorizationPath(""));

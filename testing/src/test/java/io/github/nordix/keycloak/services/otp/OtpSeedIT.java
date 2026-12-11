@@ -36,11 +36,8 @@ import io.github.nordix.junit.ManagedRealm;
 import io.github.nordix.junit.Metrics;
 
 /**
- * A Transit-wrapped seed is shared by up to seed-max-uses credentials, which is 2 in the test environment. Each node
- * unwraps a seed once.
- *
- * All realms share one Transit key, so a node's current seed may be partly used by earlier tests. Each test first
- * fills the current seed of the node it writes through, so that its next credential starts a new seed.
+ * seed-max-uses is 2 in the test environment. All realms share one Transit key, so earlier tests may have partly used
+ * a node's current seed; each test first fills it.
  */
 @ExtendWith(LoggingExtension.class)
 class OtpSeedIT {
@@ -115,8 +112,8 @@ class OtpSeedIT {
     }
 
     /**
-     * Creates credentials through the node until two consecutive ones share a seed. With seed-max-uses 2 that seed
-     * then has no uses left, so the next credential created through the node gets a new seed.
+     * Stops when two consecutive credentials share a seed; with seed-max-uses 2 it then has no uses left, so the
+     * next credential through the node gets a new seed.
      */
     private static void fillCurrentSeed(KeycloakRestClientExtension node) {
         String previous = null;

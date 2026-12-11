@@ -19,11 +19,8 @@ import org.keycloak.keys.Attributes;
 import org.keycloak.models.RealmModel;
 
 /**
- * Shared logic of the protected "ecdsa-generated", "ecdh-generated" and "eddsa-generated" factories.
- *
- * The private key (base64 PKCS#8 DER) is stored as Transit ciphertext and the public key (base64 X.509 DER) as
- * cleartext. The validateConfiguration of the parent factories reads only the public key, so it works unchanged on
- * encrypted components.
+ * The private key is stored as Transit ciphertext and the public key as cleartext, so the parent
+ * validateConfiguration, which reads only the public key, works unchanged.
  */
 final class EcKeySupport {
 
@@ -83,9 +80,8 @@ final class EcKeySupport {
     }
 
     /**
-     * The built-in EC providers generate the self-signed certificate in create() when "ecGenerateCertificate" is set,
-     * which needs the private key. create() must not call Transit, so the certificate is generated and stored here,
-     * in the base64 DER format of the built-in providers. It is kept until the key pair changes.
+     * The built-in EC providers generate the certificate in create(), which needs the private key, but create()
+     * must not call Transit. The certificate is kept until the key pair changes.
      */
     private static void generateCertificateIfRequested(ProtectedKeyField field, RealmModel realm, ComponentModel model,
             PublicKey publicKey, Family family) {
