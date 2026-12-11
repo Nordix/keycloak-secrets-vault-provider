@@ -36,11 +36,6 @@
       <groupId>org.keycloak</groupId>
       <artifactId>keycloak-server-spi-private</artifactId>
     </dependency>
-    <!-- JpaEntityProvider SPI + Liquibase (transitive), used for the upgrade migration changelog. -->
-    <dependency>
-      <groupId>org.keycloak</groupId>
-      <artifactId>keycloak-model-jpa</artifactId>
-    </dependency>
     <!-- Transit client JSON, provided by the server at runtime. -->
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
